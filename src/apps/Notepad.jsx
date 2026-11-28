@@ -153,6 +153,11 @@ export default function Notepad({ win, props, active }) {
   const voice = useVoiceDictation({
     onResult: (raw) => insertDictatedRef.current?.(raw),
     onError: (msg) => os.msg({ icon: 'warning', title: 'Notepad Voice Dictation', text: msg }),
+    getContextText: () => {
+      const cur = st.current.text || '';
+      const o = savedSel.current || { start: cur.length };
+      return cur.slice(Math.max(0, o.start - 120), o.start);
+    },
   });
 
   const fname = () => {
@@ -803,7 +808,7 @@ export default function Notepad({ win, props, active }) {
         />
       )}
       <StatusBar>
-        <span>{voice.listening ? `🎙️ ${voice.interim || 'Listening...'}` : `${sourceLabel}${dirty ? ' *' : ''}`}</span>
+        <span>{voice.listening ? `🎙️ [${voice.activeLang === 'en-GB' ? 'GB' : 'GR'}] ${voice.interim || 'Listening...'}` : `${sourceLabel}${dirty ? ' *' : ''}`}</span>
         <span>{htmlActive ? 'HTML Syntax' : text.length > MAX_HL_CHARS ? 'Plain Text (Large File)' : 'Plain Text'}</span>
         <span>Ln {pos.ln}, Col {pos.col}</span>
       </StatusBar>

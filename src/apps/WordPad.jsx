@@ -1,12 +1,39 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useOS } from '../os/OS.jsx';
-import { MenuBar, StatusBar } from '../os/widgets.jsx';
+import { MenuBar, StatusBar, Dialog } from '../os/widgets.jsx';
 import * as fs from '../os/fs.js';
 import { pickLocalFiles, saveLocalFile } from '../os/localFiles.js';
 import { rtfToHtml, htmlToRtf, sanitizeHtmlForEditor, wrapStandaloneHtml } from '../utils/rtf.js';
 import * as SmartTransfer from '../os/smartTransfer.js';
 import { pickImageDialog, receiveConflictDialog, openTransferHistoryDialog } from '../os/smartTransferUI.jsx';
 import { useVoiceDictation, VOICE_LANGUAGES, formatDictatedChunk } from '../utils/voiceDictation.js';
+import SpellCheckDialog from '../utils/spellCheckDialog.jsx';
+
+let _wpSpellModsPromise = null;
+function loadWordPadSpellMods() {
+  if (!_wpSpellModsPromise) {
+    _wpSpellModsPromise = Promise.all([
+      import('../utils/spellCheck.js'),
+      import('../utils/spellDictionaries.js'),
+    ]).then(([spellMod, dictMod]) => ({ spellMod, dictMod }));
+  }
+  return _wpSpellModsPromise;
+}
+
+const _spellHighlightRegistry = new Map();
+function syncGlobalSpellHighlights() {
+  if (typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight === 'undefined') return;
+  const errRanges = [];
+  const localRanges = [];
+  for (const entry of _spellHighlightRegistry.values()) {
+    if (entry.err?.length) errRanges.push(...entry.err);
+    if (entry.local?.length) localRanges.push(...entry.local);
+  }
+  if (errRanges.length) CSS.highlights.set('wp-spell-err', new Highlight(...errRanges));
+  else CSS.highlights.delete('wp-spell-err');
+  if (localRanges.length) CSS.highlights.set('wp-spell-local', new Highlight(...localRanges));
+  else CSS.highlights.delete('wp-spell-local');
+}
 
 const FONTS = ['Arial', 'Times New Roman', 'Courier New', 'Georgia', 'Tahoma', 'Verdana'];
 const SIZES = [
@@ -14,8 +41,10 @@ const SIZES = [
 ];
 const DOC_TYPES = [
   {
-    description: 'WordPad Documents (RTF, HTML, HTML ZIP)',
+    description: 'Word & WordPad Documents (DOCX, DOC, RTF, HTML, ZIP)',
     accept: {
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
+      'application/msword': ['.doc'],
       'application/rtf': ['.rtf'],
       'text/html': ['.html', '.htm'],
       'application/zip': ['.zip'],
@@ -427,17 +456,179 @@ function WpIcon({ name, color = '#000000', bgColor = '#ffff00' }) {
           <path d="M3 10h4l-2 4H1z" fill="#c0c000" stroke="#000" strokeWidth="0.8" />
         </svg>
       );
+    case 'clear-format':
+      return (
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+          <path d="M2 12L5.5 3h2L11 12H9.2l-.7-2H4.5l-.7 2H2zm3.1-3.5h2.8L6.5 4.8 5.1 8.5z" fill="#000" />
+          <path d="M9.5 8.5L13 5l2 2-3.5 3.5H9.5z" fill="#ff8080" stroke="#000" strokeWidth="0.9" />
+          <path d="M8.5 11.5h6v1.5h-6z" fill="#000080" />
+        </svg>
+      );
+    case 'symbol':
+      return (
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+          <path d="M5 12H2v1.5h5v-2C5.2 10.7 4 9.1 4 7c0-2.5 1.8-4.3 4-4.3s4 1.8 4 4.3c0 2.1-1.2 3.7-3 4.5v2h5V12h-3c1.6-1.1 2.7-2.9 2.7-5 0-3.2-2.5-5.6-5.7-5.6S2.3 3.8 2.3 7c0 2.1 1.1 3.9 2.7 5z" fill="#000080" />
+        </svg>
+      );
+    case 'spell':
+      return (
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+          <path d="M1.5 7L3 2h1.3L5.8 7H4.7l-.3-1.2H2.9L2.6 7H1.5zm1.6-2h1.1l-.55-2-.55 2z" fill="#000" />
+          <path d="M6.4 2h2.1c.9 0 1.4.4 1.4 1.1 0 .5-.3.9-.7 1.1.6.2.9.6.9 1.2C10.1 6.4 9.5 7 8.4 7H6.4V2zm1.1 1.9h.8c.4 0 .6-.2.6-.5s-.2-.5-.6-.5h-.8v1zm0 2.2h.9c.5 0 .7-.2.7-.6s-.2-.6-.7-.6h-.9v1.2z" fill="#000" />
+          <path d="M14.2 3.2c-.4-.3-.8-.4-1.2-.4-.8 0-1.3.7-1.3 1.7s.5 1.7 1.3 1.7c.4 0 .8-.1 1.2-.4v1c-.4.2-.8.3-1.3.3-1.4 0-2.3-1-2.3-2.6S11.5 2 12.9 2c.5 0 .9.1 1.3.3v.9z" fill="#000" />
+          <path d="M3 10.8l2.5 2.4L12.8 8l1.2 1.1-8.5 6.1L1.8 11.9z" fill="#0000c0" />
+        </svg>
+      );
     default:
       return null;
   }
 }
 
+const SPECIAL_SYMBOLS = [
+  '©', '®', '™', '§', '¶', '°', '±', '×', '÷', '≠', '≤', '≥',
+  '€', '£', '¥', '¢', '•', '–', '—', '…', '←', '→', '↑', '↓',
+  '✓', '★', '½', '¼', '¾', 'α', 'β', 'γ', 'δ', 'π', 'Ω', 'Σ',
+];
+
+function collectTextSegments(root) {
+  const segs = [];
+  let full = '';
+  if (!root) return { segs, full };
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let prevBlock = null;
+  let n;
+  while ((n = w.nextNode())) {
+    const val = n.nodeValue || '';
+    if (!val) continue;
+    const blk = n.parentElement?.closest?.('p,div,li,h1,h2,h3,h4,blockquote,td,th,pre') || root;
+    if (prevBlock && blk !== prevBlock) {
+      full += '\n';
+    }
+    prevBlock = blk;
+    const start = full.length;
+    full += val;
+    segs.push({ node: n, start, end: full.length });
+  }
+  return { segs, full };
+}
+
+function linearPosToDom(segs, offset, isEnd = false) {
+  if (!segs.length) return null;
+  if (offset <= 0) return { node: segs[0].node, offset: 0 };
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i];
+    if (isEnd ? offset <= s.end : offset < s.end) {
+      return { node: s.node, offset: offset - s.start };
+    }
+  }
+  const last = segs[segs.length - 1];
+  return { node: last.node, offset: last.node.nodeValue.length };
+}
+
+function linearOffsetFromDom(segs, container, domOffset) {
+  if (!segs.length || !container) return 0;
+  for (const s of segs) {
+    if (s.node === container) return s.start + domOffset;
+  }
+  try {
+    const pt = document.createRange();
+    pt.setStart(container, domOffset);
+    pt.collapse(true);
+    const nr = document.createRange();
+    for (const s of segs) {
+      nr.selectNodeContents(s.node);
+      if (pt.compareBoundaryPoints(Range.START_TO_START, nr) <= 0) return s.start;
+      if (pt.compareBoundaryPoints(Range.START_TO_END, nr) < 0) return s.start;
+    }
+    return segs[segs.length - 1].end;
+  } catch {
+    return 0;
+  }
+}
+
+function FindReplaceDialog({ initialFind, onFindNext, onReplace, onReplaceAll, onClose }) {
+  const [findVal, setFindVal] = useState(initialFind || '');
+  const [replaceVal, setReplaceVal] = useState('');
+  const [matchCase, setMatchCase] = useState(false);
+  const [status, setStatus] = useState('');
+  const inRef = useRef(null);
+
+  useEffect(() => {
+    inRef.current?.focus();
+    inRef.current?.select();
+  }, []);
+
+  const doFind = () => {
+    if (!findVal) return;
+    const res = onFindNext(findVal, matchCase);
+    setStatus(res.found ? 'Match highlighted in document.' : `"${findVal}" was not found.`);
+  };
+
+  const doRep = () => {
+    if (!findVal) return;
+    const res = onReplace(findVal, replaceVal, matchCase);
+    if (res.replaced) {
+      setStatus(res.hasNext ? 'Replaced 1 occurrence (next selected).' : 'Replaced last occurrence.');
+    } else if (res.found) {
+      setStatus('Match selected. Click Replace again to replace.');
+    } else {
+      setStatus(`"${findVal}" was not found.`);
+    }
+  };
+
+  const doRepAll = () => {
+    if (!findVal) return;
+    const n = onReplaceAll(findVal, replaceVal, matchCase);
+    setStatus(n > 0 ? `Replaced ${n} occurrence${n === 1 ? '' : 's'}.` : `"${findVal}" was not found.`);
+  };
+
+  return (
+    <Dialog title="Find and Replace" onClose={onClose} width={376}>
+      <div
+        className="wp-find-form"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') onClose();
+          else if (e.key === 'Enter') { e.preventDefault(); doFind(); }
+        }}
+      >
+        <div className="wp-find-row">
+          <label htmlFor="wp-find-q">Find what:</label>
+          <input id="wp-find-q" ref={inRef} className="field" value={findVal} onChange={(e) => setFindVal(e.target.value)} />
+        </div>
+        <div className="wp-find-row">
+          <label htmlFor="wp-find-r">Replace with:</label>
+          <input id="wp-find-r" className="field" value={replaceVal} onChange={(e) => setReplaceVal(e.target.value)} />
+        </div>
+        <div className="wp-find-opts">
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <input type="checkbox" checked={matchCase} onChange={(e) => setMatchCase(e.target.checked)} />
+            <span>Match case</span>
+          </label>
+          <span className="wp-find-status">{status}</span>
+        </div>
+        <div className="btn-row" style={{ justifyContent: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
+          <button type="button" className="btn default" disabled={!findVal} onClick={doFind}>Find Next</button>
+          <button type="button" className="btn" disabled={!findVal} onClick={doRep}>Replace</button>
+          <button type="button" className="btn" disabled={!findVal} onClick={doRepAll}>Replace All</button>
+          <button type="button" className="btn" onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
 export default function WordPad({ win, props, active }) {
   const os = useOS();
   const ed = useRef();
+  const scrollBoxRef = useRef(null);
+  const scrollInnerRef = useRef(null);
+  const rulerBarRef = useRef(null);
   const rulerTrackRef = useRef(null);
+  const symbolPopRef = useRef(null);
   const savedRange = useRef(null);
   const selectedImgRef = useRef(null);
+  const activeTableRef = useRef(null);
+  const activeCellRef = useRef(null);
   const blobUrls = useRef([]);
   const [fileId, setFileId] = useState(props.fileId || null);
   const [localFile, setLocalFile] = useState(null); // { name, handle }
@@ -452,19 +643,260 @@ export default function WordPad({ win, props, active }) {
   const [zoomPct, setZoomPct] = useState(100);
   const [blockStyle, setBlockStyle] = useState('p');
   const [painterFmt, setPainterFmt] = useState(null);
+  const [showSymbolPop, setShowSymbolPop] = useState(false);
+  const [imgBox, setImgBox] = useState(null);
+  const [tblBox, setTblBox] = useState(null);
+  const [imgDragDim, setImgDragDim] = useState(null);
   const [cursorPos, setCursorPos] = useState({ ln: 1, col: 1 });
   const [fmtState, setFmtState] = useState({ b: false, i: false, u: false, align: 'left', ul: false, ol: false, border: false });
   const [rulerLeft, setRulerLeft] = useState(0);
   const [rulerRight, setRulerRight] = useState(0);
+  const [rulerGeom, setRulerGeom] = useState({ left: 22, width: 580, logicalWidth: 580, zoom: 1, pLeft: 0, pRight: 0 });
   const [rulerDrag, setRulerDrag] = useState(null);
   const [font, setFont] = useState('Arial');
   const [fontSize, setFontSize] = useState('3');
   const [color, setColor] = useState('#000000');
   const [bgColor, setBgColor] = useState('#ffff00');
   const [wordCount, setWordCount] = useState(0);
+  const [liveSpellOn, setLiveSpellOn] = useState(() => {
+    try { return localStorage.getItem('win95.wordpad.autoSpell.v1') !== '0'; } catch { return true; }
+  });
+  const spellMatchesRef = useRef([]);
+  const spellModsRef = useRef(null);
+  const spellTimersRef = useRef({ local: 0, api: 0, abort: null });
   const st = useRef({});
   st.current = { fileId, localFile, format, dirty };
   const lastFind = useRef('');
+
+  const toggleAutoSpell = useCallback(() => {
+    setLiveSpellOn((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('win95.wordpad.autoSpell.v1', next ? '1' : '0'); } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
+
+  const paintSpellHighlights = useCallback((matches) => {
+    const list = Array.isArray(matches) ? matches : [];
+    spellMatchesRef.current = list;
+    const el = ed.current;
+    if (!el || !list.length || typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight === 'undefined') {
+      _spellHighlightRegistry.delete(win.id);
+      syncGlobalSpellHighlights();
+      return;
+    }
+    const { segs, full } = collectTextSegments(el);
+    if (!segs.length) {
+      _spellHighlightRegistry.delete(win.id);
+      syncGlobalSpellHighlights();
+      return;
+    }
+    const err = [];
+    const local = [];
+    for (const m of list) {
+      if (!m || m.length <= 0 || m.offset < 0 || m.offset + m.length > full.length) continue;
+      if (m.word && full.slice(m.offset, m.offset + m.length) !== m.word) continue;
+      const p1 = linearPosToDom(segs, m.offset, false);
+      const p2 = linearPosToDom(segs, m.offset + m.length, true);
+      if (!p1 || !p2) continue;
+      try {
+        const r = document.createRange();
+        r.setStart(p1.node, p1.offset);
+        r.setEnd(p2.node, p2.offset);
+        if (m.source === 'spell.json') local.push(r);
+        else err.push(r);
+      } catch { /* ignore */ }
+    }
+    _spellHighlightRegistry.set(win.id, { err, local });
+    syncGlobalSpellHighlights();
+  }, [win.id]);
+
+  const scheduleLiveSpellCheck = useCallback((localDelay = 300, apiDelay = 1500) => {
+    const t = spellTimersRef.current;
+    clearTimeout(t.local);
+    clearTimeout(t.api);
+    t.abort?.abort();
+    t.abort = null;
+
+    if (!liveSpellOn) {
+      if (spellMatchesRef.current.length || _spellHighlightRegistry.has(win.id)) {
+        paintSpellHighlights([]);
+      }
+      return;
+    }
+
+    const runCheckPass = async (localOnly, signal) => {
+      const el = ed.current;
+      if (!el) return;
+      const { full } = collectTextSegments(el);
+      if (!full || !full.trim()) {
+        paintSpellHighlights([]);
+        return;
+      }
+      if (!localOnly && full.length > 16000) return;
+      try {
+        const mods = spellModsRef.current || await loadWordPadSpellMods();
+        spellModsRef.current = mods;
+        if (signal?.aborted) return;
+        const res = await mods.spellMod.checkSpelling(full, {
+          language: 'auto',
+          signal,
+          localOnly,
+        });
+        if (signal?.aborted) return;
+        if (res.greeklish && !localOnly) return;
+        paintSpellHighlights(res.matches);
+      } catch {
+        // Ignore background aborts or offline errors silently
+      }
+    };
+
+    t.local = window.setTimeout(() => runCheckPass(true, null), localDelay);
+    t.api = window.setTimeout(() => {
+      const ctrl = new AbortController();
+      t.abort = ctrl;
+      runCheckPass(false, ctrl.signal);
+    }, apiDelay);
+  }, [liveSpellOn, paintSpellHighlights, win.id]);
+
+  useEffect(() => {
+    if (liveSpellOn) {
+      scheduleLiveSpellCheck(250, 1100);
+    } else {
+      const t = spellTimersRef.current;
+      clearTimeout(t.local);
+      clearTimeout(t.api);
+      t.abort?.abort();
+      t.abort = null;
+      paintSpellHighlights([]);
+    }
+  }, [liveSpellOn, scheduleLiveSpellCheck, paintSpellHighlights]);
+
+  useEffect(() => {
+    const t = spellTimersRef.current;
+    return () => {
+      clearTimeout(t.local);
+      clearTimeout(t.api);
+      t.abort?.abort();
+      _spellHighlightRegistry.delete(win.id);
+      syncGlobalSpellHighlights();
+    };
+  }, [win.id]);
+
+  const syncOverlays = useCallback(() => {
+    const wrap = scrollInnerRef.current;
+    const el = ed.current;
+    if (!wrap || !el) {
+      setImgBox(null);
+      setTblBox(null);
+      return;
+    }
+    const wr = wrap.getBoundingClientRect();
+    const im = selectedImgRef.current;
+    if (im && el.contains(im)) {
+      const ir = im.getBoundingClientRect();
+      if (ir.width > 0 && ir.height > 0) {
+        setImgBox({
+          left: Math.round(ir.left - wr.left),
+          top: Math.round(ir.top - wr.top),
+          width: Math.round(ir.width),
+          height: Math.round(ir.height),
+        });
+      } else {
+        setImgBox(null);
+      }
+    } else {
+      selectedImgRef.current = null;
+      setImgBox(null);
+    }
+
+    const tbl = activeTableRef.current;
+    if (tbl && el.contains(tbl)) {
+      const tr = tbl.getBoundingClientRect();
+      if (tr.width > 0 && tr.height > 0) {
+        setTblBox({
+          left: Math.round(tr.left - wr.left),
+          top: Math.round(tr.top - wr.top),
+          width: Math.round(tr.width),
+          height: Math.round(tr.height),
+        });
+      } else {
+        setTblBox(null);
+      }
+    } else {
+      activeTableRef.current = null;
+      activeCellRef.current = null;
+      setTblBox(null);
+    }
+
+    const bar = rulerBarRef.current;
+    if (bar && el.offsetWidth > 0) {
+      const br = bar.getBoundingClientRect();
+      const pr = el.getBoundingClientRect();
+      if (br.width > 0 && pr.width > 0) {
+        const actualZoom = pr.width / el.offsetWidth;
+        const cs = getComputedStyle(el);
+        const borderL = parseFloat(cs.borderLeftWidth) || 0;
+        const padL = parseFloat(cs.paddingLeft) || 0;
+        const padR = parseFloat(cs.paddingRight) || 0;
+        const logicalW = Math.max(120, Math.round(el.clientWidth - padL - padR));
+        const paperLeft = pr.left - br.left;
+        const paperRight = pr.right - br.left;
+        const contentLeft = Math.round(paperLeft + (borderL + padL) * actualZoom);
+        const contentWidth = Math.max(120, Math.round(logicalW * actualZoom));
+        const pLeft = Math.max(0, Math.round(contentLeft - paperLeft));
+        const pRight = Math.max(0, Math.round(paperRight - (contentLeft + contentWidth)));
+        const zRound = Math.round(actualZoom * 1000) / 1000;
+        setRulerGeom((prev) => (
+          prev.left === contentLeft &&
+          prev.width === contentWidth &&
+          prev.logicalWidth === logicalW &&
+          prev.zoom === zRound &&
+          prev.pLeft === pLeft &&
+          prev.pRight === pRight
+            ? prev
+            : { left: contentLeft, width: contentWidth, logicalWidth: logicalW, zoom: zRound, pLeft, pRight }
+        ));
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const id = requestAnimationFrame(syncOverlays);
+    return () => cancelAnimationFrame(id);
+  }, [skinMode, word95View, zoomPct, showToolbar, showFormatBar, showRuler, syncOverlays]);
+
+  useEffect(() => {
+    const onWinResize = () => syncOverlays();
+    window.addEventListener('resize', onWinResize);
+    let ro = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => syncOverlays());
+      if (ed.current) ro.observe(ed.current);
+      if (scrollBoxRef.current) ro.observe(scrollBoxRef.current);
+      if (rulerBarRef.current) ro.observe(rulerBarRef.current);
+    }
+    return () => {
+      window.removeEventListener('resize', onWinResize);
+      ro?.disconnect();
+    };
+  }, [syncOverlays, showRuler]);
+
+  useEffect(() => {
+    if (!showSymbolPop) return;
+    const onDown = (e) => {
+      if (symbolPopRef.current && !symbolPopRef.current.contains(e.target)) {
+        setShowSymbolPop(false);
+      }
+    };
+    const onKey = (e) => { if (e.key === 'Escape') setShowSymbolPop(false); };
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [showSymbolPop]);
 
   useEffect(() => () => {
     blobUrls.current.forEach((u) => SmartTransfer.revokeTempUrl(u));
@@ -572,6 +1004,20 @@ export default function WordPad({ win, props, active }) {
       }
       const qSize = String(document.queryCommandValue('fontSize') || '').trim();
       if (SIZES.some(([val]) => val === qSize)) setFontSize(qSize);
+
+      if (el && sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
+        const anchorEl = sel.anchorNode.nodeType === 3 ? sel.anchorNode.parentElement : sel.anchorNode;
+        const cell = anchorEl?.closest?.('td, th');
+        const tbl = cell ? cell.closest('table') : anchorEl?.closest?.('table');
+        if (tbl && el.contains(tbl)) {
+          activeTableRef.current = tbl;
+          activeCellRef.current = cell || tbl.querySelector('td, th');
+        } else {
+          activeTableRef.current = null;
+          activeCellRef.current = null;
+        }
+      }
+      syncOverlays();
     } catch { /* ignore */ }
   };
 
@@ -613,10 +1059,37 @@ export default function WordPad({ win, props, active }) {
 
   const adjustIndent = (deltaPx) => {
     restoreSelection();
-    const trackW = rulerTrackRef.current?.clientWidth || 560;
-    const maxL = Math.max(40, trackW - rulerRight - 80);
+    const logicalW = rulerGeom.logicalWidth || 560;
+    const maxL = Math.max(40, logicalW - rulerRight - 80);
     const nextL = Math.max(0, Math.min(maxL, rulerLeft + deltaPx));
     applyParagraphMargins(nextL, null);
+  };
+
+  const handleEditorKeyDown = (e) => {
+    if (e.key !== 'Tab') return;
+    const el = ed.current;
+    if (!el) return;
+    e.preventDefault();
+    const sel = window.getSelection();
+    const node = sel?.anchorNode;
+    const anchorEl = node?.nodeType === 3 ? node.parentElement : node;
+    const cell = anchorEl?.closest?.('td, th');
+    const tbl = cell?.closest?.('table');
+    if (cell && tbl && el.contains(tbl)) {
+      const cells = [...tbl.querySelectorAll('td, th')];
+      const idx = cells.indexOf(cell);
+      const nextCell = cells[e.shiftKey ? idx - 1 : idx + 1];
+      if (nextCell) {
+        const r = document.createRange();
+        r.selectNodeContents(nextCell);
+        r.collapse(true);
+        sel?.removeAllRanges();
+        sel?.addRange(r);
+        captureSelection();
+      }
+      return;
+    }
+    adjustIndent(e.shiftKey ? -24 : 24);
   };
 
   const startRulerDrag = (side, e) => {
@@ -627,19 +1100,20 @@ export default function WordPad({ win, props, active }) {
     const startX = e.clientX;
     const startL = rulerLeft;
     const startR = rulerRight;
-    const trackW = track.clientWidth || 560;
+    const zoomFactor = rulerGeom.zoom || 1;
+    const logicalW = rulerGeom.logicalWidth || (track.clientWidth / zoomFactor) || 560;
     const blocks = getTargetBlocks();
 
     const onMove = (ev) => {
-      const dx = ev.clientX - startX;
+      const dx = (ev.clientX - startX) / zoomFactor;
       if (side === 'l') {
-        const maxL = Math.max(30, trackW - startR - 80);
+        const maxL = Math.max(30, logicalW - startR - 80);
         let next = Math.round(Math.max(0, Math.min(maxL, startL + dx)));
         if (next < 6) next = 0;
         applyParagraphMargins(next, null, blocks);
         setRulerDrag({ side: 'l', px: next, x: ev.clientX, y: ev.clientY });
       } else {
-        const maxR = Math.max(30, trackW - startL - 80);
+        const maxR = Math.max(30, logicalW - startL - 80);
         let next = Math.round(Math.max(0, Math.min(maxR, startR - dx)));
         if (next < 6) next = 0;
         applyParagraphMargins(null, next, blocks);
@@ -759,26 +1233,25 @@ export default function WordPad({ win, props, active }) {
     }
   };
 
-  const getCharBeforeCaret = () => {
+  const getContextBeforeCaret = () => {
     const el = ed.current;
     if (!el) return '';
     const sel = window.getSelection();
     let rng = null;
     if (sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer)) rng = sel.getRangeAt(0);
     else if (savedRange.current && el.contains(savedRange.current.startContainer)) rng = savedRange.current;
-    if (!rng) return (el.innerText || '').slice(-1);
-    if (rng.startContainer.nodeType === 3 && rng.startOffset > 0) {
-      return (rng.startContainer.nodeValue || '')[rng.startOffset - 1] || '';
-    }
+    if (!rng) return (el.innerText || '').slice(-120);
     try {
       const pre = document.createRange();
       pre.setStart(el, 0);
       pre.setEnd(rng.startContainer, rng.startOffset);
-      return pre.toString().slice(-1);
+      return pre.toString().slice(-120);
     } catch {
-      return '';
+      return (el.innerText || '').slice(-120);
     }
   };
+
+  const getCharBeforeCaret = () => getContextBeforeCaret().slice(-1);
 
   const insertDictatedText = (rawTranscript) => {
     const el = ed.current;
@@ -791,7 +1264,12 @@ export default function WordPad({ win, props, active }) {
       } else {
         el.focus();
         const r = document.createRange();
-        r.selectNodeContents(el);
+        const lastBlk = el.lastElementChild;
+        if (lastBlk && /^(P|DIV|H[1-6]|LI|BLOCKQUOTE)$/i.test(lastBlk.tagName)) {
+          r.selectNodeContents(lastBlk);
+        } else {
+          r.selectNodeContents(el);
+        }
         r.collapse(false);
         sel?.removeAllRanges();
         sel?.addRange(r);
@@ -822,6 +1300,7 @@ export default function WordPad({ win, props, active }) {
   const voice = useVoiceDictation({
     onResult: insertDictatedText,
     onError: (msg) => os.msg({ icon: 'warning', title: 'WordPad Voice Dictation', text: msg }),
+    getContextText: getContextBeforeCaret,
   });
 
   const loadContent = (rawText, filename = '') => {
@@ -844,6 +1323,11 @@ export default function WordPad({ win, props, active }) {
       ed.current.innerHTML = html || '<p><br></p>';
       ed.current.style.paddingLeft = '';
       ed.current.style.paddingRight = '';
+      selectedImgRef.current = null;
+      activeTableRef.current = null;
+      activeCellRef.current = null;
+      setImgBox(null);
+      setTblBox(null);
       updateWordCount();
       setRulerLeft(0);
       setRulerRight(0);
@@ -856,26 +1340,49 @@ export default function WordPad({ win, props, active }) {
 
   const loadFromBlob = async (blob, filename) => {
     const ext = fs.ext(filename);
-    if (ext === 'zip') {
-      const { extractHtmlFromZip } = await import('../utils/htmlZip.js');
-      const buf = new Uint8Array(await blob.arrayBuffer());
-      const res = extractHtmlFromZip(buf, filename);
+    const applyLoadedHtml = (html, nextFmt) => {
       if (ed.current) {
-        ed.current.innerHTML = res.html || '<p><br></p>';
+        ed.current.innerHTML = html || '<p><br></p>';
         ed.current.style.paddingLeft = '';
         ed.current.style.paddingRight = '';
+        selectedImgRef.current = null;
+        activeTableRef.current = null;
+        activeCellRef.current = null;
+        setImgBox(null);
+        setTblBox(null);
         updateWordCount();
         setRulerLeft(0);
         setRulerRight(0);
         setBlockStyle('p');
         syncFromCaret();
       }
-      setFormat('zip');
+      setFormat(nextFmt);
       setDirty(false);
+      scheduleLiveSpellCheck(250, 1100);
+    };
+
+    if (ext === 'docx') {
+      const { importDocxFromBlob } = await import('../utils/wordDocx.js');
+      const res = await importDocxFromBlob(blob, filename);
+      applyLoadedHtml(res.html, 'docx');
+      return;
+    }
+    if (ext === 'doc') {
+      const { importLegacyDocFromBlob } = await import('../utils/wordDocx.js');
+      const res = await importLegacyDocFromBlob(blob, filename);
+      applyLoadedHtml(res.html, res.mode === 'rtf' ? 'rtf' : res.mode === 'html' ? 'html' : 'docx');
+      return;
+    }
+    if (ext === 'zip') {
+      const { extractHtmlFromZip } = await import('../utils/htmlZip.js');
+      const buf = new Uint8Array(await blob.arrayBuffer());
+      const res = extractHtmlFromZip(buf, filename);
+      applyLoadedHtml(res.html, 'zip');
       return;
     }
     const txt = await blob.text();
     loadContent(txt, filename);
+    scheduleLiveSpellCheck(250, 1100);
   };
 
   useEffect(() => {
@@ -989,25 +1496,104 @@ export default function WordPad({ win, props, active }) {
     }
   };
 
+  const saveDocxToPC = async (forceDialog = false) => {
+    const s = st.current;
+    const rawBase = s.localFile?.name || (s.fileId ? fs.get(s.fileId)?.name : '') || 'Document';
+    const baseName = rawBase.replace(/\.[^.]+$/, '');
+    const suggested = `${baseName}.docx`;
+    const reuseHandle = !forceDialog && s.localFile?.handle && /\.docx$/i.test(s.localFile.name || '') ? s.localFile.handle : null;
+    try {
+      const { exportHtmlToDocx, DOCX_MIME } = await import('../utils/wordDocx.js');
+      const { blob } = await exportHtmlToDocx(ed.current?.innerHTML || '<p><br></p>', baseName);
+      const res = await saveLocalFile({
+        data: blob,
+        name: suggested,
+        mime: DOCX_MIME,
+        handle: reuseHandle,
+        types: DOC_TYPES,
+        forceDialog: forceDialog || !reuseHandle,
+      });
+      if (!res) return false;
+      const nextLocal = { name: res.name, handle: res.handle || reuseHandle || null };
+      setLocalFile(nextLocal);
+      setFileId(null);
+      setFormat('docx');
+      setDirty(false);
+      st.current.dirty = false;
+      st.current.localFile = nextLocal;
+      return true;
+    } catch (e) {
+      os.msg({ icon: 'error', title: 'WordPad', text: 'Could not export .docx: ' + e.message });
+      return false;
+    }
+  };
+
+  const saveDocxToC = async (as = false) => {
+    const s = st.current;
+    const existingNode = s.fileId ? fs.get(s.fileId) : null;
+    const isExistingDocx = existingNode && /\.docx$/i.test(existingNode.name || '');
+    try {
+      const { exportHtmlToDocx, DOCX_MIME } = await import('../utils/wordDocx.js');
+      if (!as && isExistingDocx) {
+        const { blob } = await exportHtmlToDocx(ed.current?.innerHTML || '<p><br></p>', existingNode.name.replace(/\.[^.]+$/, ''));
+        fs.write(existingNode.id, blob, DOCX_MIME);
+        setFormat('docx');
+        setDirty(false);
+        st.current.dirty = false;
+        return true;
+      }
+      const baseName = (existingNode?.name || s.localFile?.name || 'Document').replace(/\.[^.]+$/, '');
+      const r = await os.fileDialog({
+        mode: 'save',
+        exts: ['docx'],
+        name: `${baseName}.docx`,
+        title: 'Save Word Document (.docx) to Drive C:',
+      });
+      if (!r) return false;
+      const { blob } = await exportHtmlToDocx(ed.current?.innerHTML || '<p><br></p>', r.name.replace(/\.[^.]+$/, ''));
+      const node = r.existing
+        ? fs.write(r.existing.id, blob, DOCX_MIME)
+        : fs.create({ name: r.name, parent: r.parent, data: blob, mime: DOCX_MIME });
+      setFileId(node.id);
+      setLocalFile(null);
+      setFormat('docx');
+      setDirty(false);
+      st.current.dirty = false; st.current.fileId = node.id; st.current.localFile = null;
+      return true;
+    } catch (e) {
+      os.msg({ icon: 'error', title: 'WordPad', text: 'Could not save .docx to C:: ' + e.message });
+      return false;
+    }
+  };
+
   const saveToC = async (as = false, forceExt = null) => {
     const s = st.current;
     if (forceExt === 'zip' || (!as && !forceExt && s.format === 'zip' && s.fileId && /\.zip$/i.test(fs.get(s.fileId)?.name || ''))) {
       return saveHtmlZipToC();
     }
+    if (forceExt === 'docx' || (!as && !forceExt && s.format === 'docx' && s.fileId && /\.docx$/i.test(fs.get(s.fileId)?.name || ''))) {
+      return saveDocxToC(false);
+    }
     let id = s.fileId;
     try {
       let targetName = id && fs.get(id) ? fs.get(id).name : s.localFile?.name || `Document.${forceExt || (s.format === 'zip' ? 'html' : s.format)}`;
+      if (/\.doc$/i.test(targetName) && !forceExt) targetName = targetName.replace(/\.doc$/i, '.docx');
       if (forceExt) targetName = targetName.replace(/\.\w+$/, '') + '.' + forceExt;
 
-      if (!id || as || !fs.get(id) || forceExt) {
+      if (!id || as || !fs.get(id) || forceExt || /\.doc$/i.test(fs.get(id)?.name || '')) {
         const r = await os.fileDialog({
           mode: 'save',
-          exts: forceExt ? [forceExt] : ['rtf', 'html', 'htm', 'zip'],
+          exts: forceExt ? [forceExt] : ['docx', 'rtf', 'html', 'htm', 'zip'],
           name: targetName,
           title: 'Save As (Drive C:)',
         });
         if (!r) return false;
-        if (/\.zip$/i.test(r.name)) {
+        if (/\.docx$/i.test(r.name)) {
+          const { exportHtmlToDocx, DOCX_MIME } = await import('../utils/wordDocx.js');
+          const { blob } = await exportHtmlToDocx(ed.current?.innerHTML || '<p><br></p>', r.name.replace(/\.[^.]+$/, ''));
+          id = r.existing ? fs.write(r.existing.id, blob, DOCX_MIME).id : fs.create({ name: r.name, parent: r.parent, data: blob, mime: DOCX_MIME }).id;
+          setFormat('docx');
+        } else if (/\.zip$/i.test(r.name)) {
           const { packHtmlToZip } = await import('../utils/htmlZip.js');
           const { blob } = await packHtmlToZip(ed.current?.innerHTML || '<p><br></p>', r.name.replace(/\.\w+$/, ''));
           id = r.existing ? fs.write(r.existing.id, blob, 'application/zip').id : fs.create({ name: r.name, parent: r.parent, data: blob, mime: 'application/zip' }).id;
@@ -1039,6 +1625,9 @@ export default function WordPad({ win, props, active }) {
     if (forceExt === 'zip' || (!forceDialog && !forceExt && s.format === 'zip')) {
       return saveHtmlZipToPC();
     }
+    if (forceExt === 'docx' || (!forceExt && (s.format === 'docx' || /\.docx?$/i.test(s.localFile?.name || '')))) {
+      return saveDocxToPC(forceDialog);
+    }
     let suggested = s.localFile?.name || (s.fileId ? fs.get(s.fileId)?.name : null) || `Document.${forceExt || s.format}`;
     if (forceExt) suggested = suggested.replace(/\.\w+$/, '') + '.' + forceExt;
     const chosenFmt = forceExt ? (forceExt === 'html' ? 'html' : 'rtf') : /\.html?$/i.test(suggested) ? 'html' : s.format === 'html' ? 'html' : 'rtf';
@@ -1053,6 +1642,15 @@ export default function WordPad({ win, props, active }) {
         forceDialog: forceDialog || !!forceExt,
       });
       if (!res) return false;
+      if (/\.docx$/i.test(res.name)) {
+        const { exportHtmlToDocx, DOCX_MIME } = await import('../utils/wordDocx.js');
+        const { blob } = await exportHtmlToDocx(ed.current?.innerHTML || '<p><br></p>', res.name.replace(/\.[^.]+$/, ''));
+        await saveLocalFile({ data: blob, name: res.name, mime: DOCX_MIME, handle: res.handle || null });
+        const nextLocal = { name: res.name, handle: res.handle || null };
+        setLocalFile(nextLocal); setFormat('docx'); setDirty(false);
+        st.current.dirty = false; st.current.localFile = nextLocal;
+        return true;
+      }
       const actualFmt = /\.html?$/i.test(res.name) ? 'html' : 'rtf';
       const nextLocal = { name: res.name, handle: res.handle || (!forceExt ? s.localFile?.handle : null) || null };
       setLocalFile(nextLocal);
@@ -1094,13 +1692,19 @@ export default function WordPad({ win, props, active }) {
       ed.current.style.paddingLeft = '';
       ed.current.style.paddingRight = '';
     }
+    selectedImgRef.current = null;
+    activeTableRef.current = null;
+    activeCellRef.current = null;
+    setImgBox(null);
+    setTblBox(null);
     setRulerLeft(0); setRulerRight(0); setBlockStyle('p');
     setFileId(null); setLocalFile(null); setFormat('rtf'); setDirty(false); updateWordCount();
+    paintSpellHighlights([]);
   };
 
   const openFromC = async () => {
     if (!(await confirmDiscard())) return;
-    const n = await os.fileDialog({ mode: 'open', exts: ['rtf', 'html', 'htm', 'zip', 'txt', 'md'], title: 'Open from Drive C:' });
+    const n = await os.fileDialog({ mode: 'open', exts: ['docx', 'doc', 'rtf', 'html', 'htm', 'zip', 'txt', 'md'], title: 'Open from Drive C:' });
     if (n) {
       try {
         await loadFromBlob(fs.toBlob(n), n.name);
@@ -1114,7 +1718,7 @@ export default function WordPad({ win, props, active }) {
 
   const openFromPC = async () => {
     if (!(await confirmDiscard())) return;
-    const picked = await pickLocalFiles({ accept: '.rtf,.html,.htm,.zip,.txt,.md', types: DOC_TYPES });
+    const picked = await pickLocalFiles({ accept: '.docx,.doc,.rtf,.html,.htm,.zip,.txt,.md', types: DOC_TYPES });
     if (!picked) return;
     try {
       await loadFromBlob(picked.file, picked.name);
@@ -1191,14 +1795,551 @@ export default function WordPad({ win, props, active }) {
     exec('insertText', new Date().toLocaleString());
   };
 
+  const insertSymbolChar = (ch) => {
+    exec('insertText', ch, true);
+    setShowSymbolPop(false);
+  };
+
+  const clearFormatting = () => {
+    restoreSelection();
+    try {
+      document.execCommand('styleWithCSS', false, true);
+      document.execCommand('removeFormat', false, null);
+      if (!document.execCommand('hiliteColor', false, 'transparent')) {
+        document.execCommand('backColor', false, 'transparent');
+      }
+    } catch { /* ignore */ }
+    const blocks = getTargetBlocks();
+    let changedBlock = false;
+    for (const blk of blocks) {
+      if (blk.style.border) { blk.style.border = ''; blk.style.padding = ''; }
+      if (/^H[1-4]|BLOCKQUOTE$/i.test(blk.tagName)) changedBlock = true;
+    }
+    if (changedBlock) {
+      try { document.execCommand('formatBlock', false, '<p>'); } catch { /* ignore */ }
+    }
+    setPainterFmt(null);
+    setDirty(true);
+    updateWordCount();
+    captureSelection();
+  };
+
+  const findNextInEditor = (query, matchCase = false) => {
+    const el = ed.current;
+    if (!el || !query) return { found: false };
+    lastFind.current = query;
+    const { segs, full } = collectTextSegments(el);
+    if (!segs.length) return { found: false };
+
+    const hay = matchCase ? full : full.toLowerCase();
+    const needle = matchCase ? query : query.toLowerCase();
+
+    let startFrom = 0;
+    const refRng = savedRange.current && el.contains(savedRange.current.endContainer) ? savedRange.current : null;
+    if (refRng) {
+      startFrom = linearOffsetFromDom(segs, refRng.endContainer, refRng.endOffset);
+    }
+
+    let idx = hay.indexOf(needle, startFrom);
+    if (idx < 0 && startFrom > 0) idx = hay.indexOf(needle, 0);
+    if (idx < 0) return { found: false };
+
+    const p1 = linearPosToDom(segs, idx, false);
+    const p2 = linearPosToDom(segs, idx + query.length, true);
+    if (!p1 || !p2) return { found: false };
+
+    const rng = document.createRange();
+    rng.setStart(p1.node, p1.offset);
+    rng.setEnd(p2.node, p2.offset);
+    savedRange.current = rng.cloneRange();
+    try {
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(rng);
+      (p1.node.parentElement || el).scrollIntoView({ block: 'nearest' });
+    } catch { /* ignore */ }
+    syncFromCaret();
+    return { found: true, index: idx };
+  };
+
+  const replaceCurrentInEditor = (query, replacement, matchCase = false) => {
+    const el = ed.current;
+    if (!el || !query) return { replaced: false, found: false, hasNext: false };
+    const rng = savedRange.current;
+    const selectedText = rng && el.contains(rng.commonAncestorContainer) ? rng.toString() : '';
+    const matchesSelected = matchCase
+      ? selectedText === query
+      : selectedText.toLowerCase() === query.toLowerCase();
+
+    if (!matchesSelected) {
+      const first = findNextInEditor(query, matchCase);
+      return { replaced: false, found: first.found, hasNext: first.found };
+    }
+
+    if (rng.startContainer === rng.endContainer && rng.startContainer.nodeType === 3) {
+      const tn = rng.startContainer;
+      tn.replaceData(rng.startOffset, rng.endOffset - rng.startOffset, replacement);
+      const nextRng = document.createRange();
+      nextRng.setStart(tn, rng.startOffset + replacement.length);
+      nextRng.collapse(true);
+      savedRange.current = nextRng;
+    } else {
+      rng.deleteContents();
+      const tn = document.createTextNode(replacement);
+      rng.insertNode(tn);
+      const nextRng = document.createRange();
+      nextRng.setStartAfter(tn);
+      nextRng.collapse(true);
+      savedRange.current = nextRng;
+    }
+
+    setDirty(true);
+    updateWordCount();
+    const next = findNextInEditor(query, matchCase);
+    return { replaced: true, found: true, hasNext: next.found };
+  };
+
+  const replaceAllInEditor = (query, replacement, matchCase = false) => {
+    const el = ed.current;
+    if (!el || !query) return 0;
+    lastFind.current = query;
+    const { segs, full } = collectTextSegments(el);
+    if (!segs.length) return 0;
+
+    const hay = matchCase ? full : full.toLowerCase();
+    const needle = matchCase ? query : query.toLowerCase();
+    const matches = [];
+    let pos = 0;
+    while (pos <= hay.length - needle.length) {
+      const idx = hay.indexOf(needle, pos);
+      if (idx < 0) break;
+      matches.push([idx, idx + query.length]);
+      pos = idx + query.length;
+    }
+    if (!matches.length) return 0;
+
+    // Replace from back to front so earlier text node offsets stay valid
+    for (let i = matches.length - 1; i >= 0; i--) {
+      const [sIdx, eIdx] = matches[i];
+      const p1 = linearPosToDom(segs, sIdx, false);
+      const p2 = linearPosToDom(segs, eIdx, true);
+      if (!p1 || !p2) continue;
+      if (p1.node === p2.node) {
+        p1.node.replaceData(p1.offset, p2.offset - p1.offset, replacement);
+      } else {
+        const rng = document.createRange();
+        rng.setStart(p1.node, p1.offset);
+        rng.setEnd(p2.node, p2.offset);
+        rng.deleteContents();
+        const tn = document.createTextNode(replacement);
+        rng.insertNode(tn);
+      }
+    }
+
+    savedRange.current = null;
+    setDirty(true);
+    updateWordCount();
+    syncOverlays();
+    return matches.length;
+  };
+
+  const openReplaceDialog = () => {
+    captureSelection();
+    os.dialog((done) => (
+      <FindReplaceDialog
+        initialFind={lastFind.current}
+        onFindNext={findNextInEditor}
+        onReplace={replaceCurrentInEditor}
+        onReplaceAll={replaceAllInEditor}
+        onClose={() => {
+          done();
+          restoreSelection();
+        }}
+      />
+    ));
+  };
+
+  const openSpellCheck = async () => {
+    const el = ed.current;
+    if (!el) return;
+    captureSelection();
+    const { segs, full } = collectTextSegments(el);
+    if (!segs.length || !full.trim()) {
+      os.msg({ icon: 'info', title: 'Spelling', text: 'There is no text in the document to check.' });
+      return;
+    }
+
+    const sel = window.getSelection();
+    let rng = null;
+    if (sel && sel.rangeCount > 0 && !sel.isCollapsed && el.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+      rng = sel.getRangeAt(0);
+    } else if (savedRange.current && !savedRange.current.collapsed && el.contains(savedRange.current.commonAncestorContainer)) {
+      rng = savedRange.current;
+    }
+
+    let scopeMode = 'document';
+    let scopeStart = 0;
+    let scopeEnd = full.length;
+
+    if (rng && rng.toString().trim().length > 0) {
+      const a = linearOffsetFromDom(segs, rng.startContainer, rng.startOffset);
+      const b = linearOffsetFromDom(segs, rng.endContainer, rng.endOffset);
+      const lo = Math.min(a, b);
+      const hi = Math.max(a, b);
+      if (hi > lo && full.slice(lo, hi).trim().length > 0) {
+        scopeMode = 'selection';
+        scopeStart = lo;
+        scopeEnd = hi;
+      }
+    }
+
+    const scopeRef = { start: scopeStart, end: scopeEnd };
+
+    const getScopeText = () => {
+      const { full: curFull } = collectTextSegments(ed.current);
+      const s = Math.max(0, Math.min(scopeRef.start, curFull.length));
+      const e = Math.max(s, Math.min(scopeRef.end, curFull.length));
+      return curFull.slice(s, e);
+    };
+
+    const highlightScopeSpan = (relOffset, relLength) => {
+      const curEl = ed.current;
+      if (!curEl) return;
+      const { segs: curSegs } = collectTextSegments(curEl);
+      if (!curSegs.length) return;
+      const p1 = linearPosToDom(curSegs, scopeRef.start + relOffset, false);
+      const p2 = linearPosToDom(curSegs, scopeRef.start + relOffset + relLength, true);
+      if (!p1 || !p2) return;
+      const r = document.createRange();
+      r.setStart(p1.node, p1.offset);
+      r.setEnd(p2.node, p2.offset);
+      savedRange.current = r.cloneRange();
+      try {
+        const curSel = window.getSelection();
+        curSel?.removeAllRanges();
+        curSel?.addRange(r);
+        (p1.node.parentElement || curEl).scrollIntoView({ block: 'nearest' });
+      } catch { /* ignore */ }
+    };
+
+    const replaceScopeSpan = (relOffset, relLength, replacement) => {
+      const curEl = ed.current;
+      if (!curEl) return;
+      const { segs: curSegs } = collectTextSegments(curEl);
+      if (!curSegs.length) return;
+      const absStart = scopeRef.start + relOffset;
+      const absEnd = absStart + relLength;
+      const p1 = linearPosToDom(curSegs, absStart, false);
+      const p2 = linearPosToDom(curSegs, absEnd, true);
+      if (!p1 || !p2) return;
+
+      if (p1.node === p2.node) {
+        p1.node.replaceData(p1.offset, p2.offset - p1.offset, replacement);
+      } else {
+        const r = document.createRange();
+        r.setStart(p1.node, p1.offset);
+        r.setEnd(p2.node, p2.offset);
+        r.deleteContents();
+        r.insertNode(document.createTextNode(replacement));
+      }
+
+      scopeRef.end += (replacement.length - relLength);
+      setDirty(true);
+      updateWordCount();
+      syncOverlays();
+    };
+
+    os.dialog((done) => (
+      <SpellCheckDialog
+        scopeMode={scopeMode}
+        getScopeText={getScopeText}
+        onHighlightSpan={highlightScopeSpan}
+        onReplaceSpan={replaceScopeSpan}
+        onDictChange={() => scheduleLiveSpellCheck(60, 800)}
+        onClose={() => {
+          done();
+          restoreSelection();
+          scheduleLiveSpellCheck(60, 800);
+        }}
+      />
+    ));
+  };
+
+  const replaceAbsSpan = (absOffset, relLength, replacement) => {
+    const curEl = ed.current;
+    if (!curEl) return;
+    const { segs: curSegs } = collectTextSegments(curEl);
+    if (!curSegs.length) return;
+    const p1 = linearPosToDom(curSegs, absOffset, false);
+    const p2 = linearPosToDom(curSegs, absOffset + relLength, true);
+    if (!p1 || !p2) return;
+
+    let caretNode = p1.node;
+    let caretOff = p1.offset + replacement.length;
+    if (p1.node === p2.node) {
+      p1.node.replaceData(p1.offset, p2.offset - p1.offset, replacement);
+    } else {
+      const r = document.createRange();
+      r.setStart(p1.node, p1.offset);
+      r.setEnd(p2.node, p2.offset);
+      r.deleteContents();
+      const tn = document.createTextNode(replacement);
+      r.insertNode(tn);
+      caretNode = tn;
+      caretOff = replacement.length;
+    }
+
+    try {
+      const cr = document.createRange();
+      cr.setStart(caretNode, Math.min(caretOff, caretNode.length ?? caretOff));
+      cr.collapse(true);
+      savedRange.current = cr.cloneRange();
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(cr);
+    } catch { /* ignore */ }
+
+    setDirty(true);
+    updateWordCount();
+    syncOverlays();
+  };
+
+  const applyLiveSpellFix = async (match, replacement) => {
+    if (!match || !replacement) return;
+    replaceAbsSpan(match.offset, match.length, replacement);
+    const diff = replacement.length - match.length;
+    const end = match.offset + match.length;
+    const next = spellMatchesRef.current
+      .filter((m) => !(m.offset === match.offset && m.length === match.length))
+      .map((m) => (m.offset >= end ? { ...m, offset: m.offset + diff } : m));
+    paintSpellHighlights(next);
+    const mods = spellModsRef.current || await loadWordPadSpellMods();
+    spellModsRef.current = mods;
+    mods.dictMod.learnCorrection(match.word, replacement);
+  };
+
+  const applyLiveSpellFixAll = async (match, replacement) => {
+    if (!match || !replacement) return;
+    const targetWord = match.word;
+    const matching = spellMatchesRef.current.filter((m) => m.word === targetWord);
+    let remaining = spellMatchesRef.current.filter((m) => m.word !== targetWord);
+    const sorted = [...matching].sort((a, b) => b.offset - a.offset);
+    for (const m of sorted) {
+      replaceAbsSpan(m.offset, m.length, replacement);
+      const diff = replacement.length - m.length;
+      const mEnd = m.offset + m.length;
+      remaining = remaining.map((r) => (r.offset >= mEnd ? { ...r, offset: r.offset + diff } : r));
+    }
+    paintSpellHighlights(remaining);
+    const mods = spellModsRef.current || await loadWordPadSpellMods();
+    spellModsRef.current = mods;
+    mods.dictMod.learnCorrection(targetWord, replacement);
+  };
+
+  const applyLiveSpellIgnore = async (match) => {
+    if (!match?.word) return;
+    const targetLower = match.word.toLowerCase();
+    const next = spellMatchesRef.current.filter((m) => m.word.toLowerCase() !== targetLower);
+    paintSpellHighlights(next);
+    const mods = spellModsRef.current || await loadWordPadSpellMods();
+    spellModsRef.current = mods;
+    mods.dictMod.learnIgnoredWord(match.word);
+  };
+
   const findText = async () => {
     const q = await os.prompt({ title: 'Find', label: 'Find what:', value: lastFind.current });
     if (!q) return;
     lastFind.current = q;
-    ed.current?.focus();
-    if (!window.find(q, false, false, true)) {
+    const res = findNextInEditor(q, false);
+    if (!res.found) {
       os.msg({ icon: 'info', title: 'WordPad', text: `WordPad has finished searching the document.\n"${q}" was not found.` });
+    } else {
+      restoreSelection();
     }
+  };
+
+  // --- Smart Image & Table Handle Actions ---
+  const startImgResize = (mode, e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const im = selectedImgRef.current;
+    if (!im || !ed.current?.contains(im)) return;
+    const zoom = isW95 && zoomPct !== 100 ? zoomPct / 100 : 1;
+    const rect = im.getBoundingClientRect();
+    const startW = rect.width;
+    const aspect = rect.width > 0 ? rect.height / rect.width : 1;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const pageMaxW = Math.max(120, (ed.current.clientWidth || 640) - 40);
+
+    const onMove = (ev) => {
+      const delta = mode === 'bm'
+        ? (ev.clientY - startY) / Math.max(0.15, aspect)
+        : (ev.clientX - startX);
+      const nextCssW = Math.max(24, Math.min(pageMaxW, Math.round((startW + delta) / zoom)));
+      im.style.width = `${nextCssW}px`;
+      im.style.height = 'auto';
+      im.style.maxWidth = '100%';
+      const curR = im.getBoundingClientRect();
+      setImgDragDim({ w: Math.round(curR.width / zoom), h: Math.round(curR.height / zoom) });
+      syncOverlays();
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      setImgDragDim(null);
+      setDirty(true);
+      syncOverlays();
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const setImgWidthPct = (pct) => {
+    const im = selectedImgRef.current;
+    if (!im || !ed.current?.contains(im)) return;
+    if (pct === 100) {
+      im.style.width = '';
+      im.style.height = 'auto';
+      im.style.maxWidth = '100%';
+    } else {
+      im.style.width = `${pct}%`;
+      im.style.height = 'auto';
+      im.style.maxWidth = '100%';
+    }
+    setDirty(true);
+    requestAnimationFrame(syncOverlays);
+  };
+
+  const alignSelectedImg = (dir) => {
+    const im = selectedImgRef.current;
+    if (!im || !ed.current?.contains(im)) return;
+    const blk = im.closest('p, div, li, h1, h2, h3, h4, blockquote');
+    if (blk && ed.current.contains(blk) && blk !== ed.current) {
+      blk.style.textAlign = dir;
+    } else {
+      im.style.display = 'block';
+      im.style.marginLeft = dir === 'right' || dir === 'center' ? 'auto' : '0';
+      im.style.marginRight = dir === 'left' || dir === 'center' ? 'auto' : '0';
+    }
+    setDirty(true);
+    requestAnimationFrame(syncOverlays);
+  };
+
+  const deleteSelectedImg = () => {
+    const im = selectedImgRef.current;
+    if (!im) return;
+    im.remove();
+    selectedImgRef.current = null;
+    setImgBox(null);
+    setDirty(true);
+    updateWordCount();
+  };
+
+  const focusTableCell = (cell) => {
+    if (!cell) return;
+    activeCellRef.current = cell;
+    try {
+      const r = document.createRange();
+      r.selectNodeContents(cell);
+      r.collapse(true);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(r);
+      savedRange.current = r.cloneRange();
+    } catch { /* ignore */ }
+  };
+
+  const tableAction = (act) => {
+    const tbl = activeTableRef.current;
+    if (!tbl || !ed.current?.contains(tbl)) return;
+    const rows = [...tbl.rows];
+    if (!rows.length) return;
+    const cell = activeCellRef.current && tbl.contains(activeCellRef.current)
+      ? activeCellRef.current
+      : tbl.querySelector('td, th');
+    const row = cell?.closest('tr') || rows[0];
+    const rowIdx = rows.indexOf(row);
+    const colIdx = cell ? cell.cellIndex : 0;
+    const colCount = Math.max(1, rows[0]?.cells.length || 1);
+
+    if (act === 'addRow') {
+      const nr = tbl.insertRow(rowIdx >= 0 ? rowIdx + 1 : rows.length);
+      for (let c = 0; c < colCount; c++) {
+        const td = nr.insertCell(c);
+        td.innerHTML = '<br>';
+      }
+      focusTableCell(nr.cells[Math.min(colIdx, nr.cells.length - 1)]);
+    } else if (act === 'delRow') {
+      if (rows.length <= 1) {
+        tbl.remove();
+        activeTableRef.current = null;
+        activeCellRef.current = null;
+        setTblBox(null);
+      } else {
+        tbl.deleteRow(rowIdx >= 0 ? rowIdx : rows.length - 1);
+        const nextRow = tbl.rows[Math.min(rowIdx, tbl.rows.length - 1)];
+        focusTableCell(nextRow?.cells[Math.min(colIdx, (nextRow?.cells.length || 1) - 1)]);
+      }
+    } else if (act === 'addCol') {
+      const insertAt = colIdx >= 0 ? colIdx + 1 : colCount;
+      for (let r = 0; r < tbl.rows.length; r++) {
+        const curRow = tbl.rows[r];
+        const isHdrRow = r === 0 && curRow.cells[0]?.tagName === 'TH';
+        const nc = document.createElement(isHdrRow ? 'th' : 'td');
+        nc.innerHTML = '<br>';
+        if (isHdrRow) nc.style.background = '#dfdfdf';
+        if (tbl.dataset.borderless === '1') nc.style.border = 'none';
+        const refCell = curRow.cells[insertAt] || null;
+        curRow.insertBefore(nc, refCell);
+      }
+      focusTableCell(tbl.rows[Math.max(0, rowIdx)]?.cells[insertAt]);
+    } else if (act === 'delCol') {
+      if (colCount <= 1) {
+        tbl.remove();
+        activeTableRef.current = null;
+        activeCellRef.current = null;
+        setTblBox(null);
+      } else {
+        for (const r of tbl.rows) {
+          if (r.cells[colIdx]) r.deleteCell(colIdx);
+        }
+        const curRow = tbl.rows[Math.max(0, rowIdx)];
+        focusTableCell(curRow?.cells[Math.max(0, Math.min(colIdx, curRow.cells.length - 1))]);
+      }
+    } else if (act === 'toggleHeader') {
+      const firstRow = tbl.rows[0];
+      if (firstRow) {
+        const makeTh = firstRow.cells[0]?.tagName !== 'TH';
+        const cells = [...firstRow.cells];
+        for (const c of cells) {
+          const replacement = document.createElement(makeTh ? 'th' : 'td');
+          replacement.innerHTML = c.innerHTML || '<br>';
+          if (c.style.border) replacement.style.border = c.style.border;
+          if (makeTh) {
+            replacement.style.background = '#dfdfdf';
+            replacement.style.fontWeight = 'bold';
+          }
+          firstRow.replaceChild(replacement, c);
+        }
+        focusTableCell(firstRow.cells[Math.min(colIdx, firstRow.cells.length - 1)]);
+      }
+    } else if (act === 'toggleBorders') {
+      const borderless = tbl.dataset.borderless === '1';
+      tbl.dataset.borderless = borderless ? '' : '1';
+      for (const c of tbl.querySelectorAll('td, th')) {
+        c.style.border = borderless ? '' : 'none';
+      }
+    } else if (act === 'delTable') {
+      tbl.remove();
+      activeTableRef.current = null;
+      activeCellRef.current = null;
+      setTblBox(null);
+    }
+
+    setDirty(true);
+    updateWordCount();
+    requestAnimationFrame(syncOverlays);
   };
 
   // --- SmartTransfer Helpers ---
@@ -1457,7 +2598,80 @@ export default function WordPad({ win, props, active }) {
     const sel = window.getSelection();
     const hasSel = !!(sel && sel.rangeCount > 0 && !sel.isCollapsed && ed.current?.contains(sel.getRangeAt(0).commonAncestorContainer));
 
-    const items = [
+    // Detect highlighted spelling mistake under right-click pointer (no panel needed)
+    let hitIssue = null;
+    const el = ed.current;
+    if (el && !clickedImg && liveSpellOn) {
+      let hitRange = null;
+      if (typeof document.caretRangeFromPoint === 'function') {
+        hitRange = document.caretRangeFromPoint(e.clientX, e.clientY);
+      } else if (typeof document.caretPositionFromPoint === 'function') {
+        const pos = document.caretPositionFromPoint(e.clientX, e.clientY);
+        if (pos) {
+          hitRange = document.createRange();
+          hitRange.setStart(pos.offsetNode, pos.offset);
+          hitRange.collapse(true);
+        }
+      }
+      if (hitRange && el.contains(hitRange.startContainer)) {
+        const { segs, full } = collectTextSegments(el);
+        const clickOff = linearOffsetFromDom(segs, hitRange.startContainer, hitRange.startOffset);
+        hitIssue = spellMatchesRef.current.find((m) => (
+          clickOff >= m.offset &&
+          clickOff <= m.offset + m.length &&
+          full.slice(m.offset, m.offset + m.length) === m.word
+        )) || null;
+
+        // Instant local spell.json check under pointer even before background timer fires
+        if (!hitIssue && spellModsRef.current?.dictMod) {
+          let s = clickOff;
+          let end = clickOff;
+          const isWordCh = (ch) => !!ch && /[\p{L}'-]/u.test(ch);
+          while (s > 0 && isWordCh(full[s - 1])) s -= 1;
+          while (end < full.length && isWordCh(full[end])) end += 1;
+          if (end > s) {
+            const ig = spellModsRef.current.dictMod.buildIgnoreSet();
+            const { localMatches } = spellModsRef.current.dictMod.findLocalSpellMatches(
+              full,
+              [{ origStart: s, origEnd: end }],
+              ig,
+            );
+            if (localMatches.length) hitIssue = localMatches[0];
+          }
+        }
+      }
+    }
+
+    const items = [];
+    if (hitIssue) {
+      const sugs = (hitIssue.suggestions || []).slice(0, 5);
+      if (sugs.length) {
+        sugs.forEach((sug, idx) => {
+          items.push({
+            label: idx === 0 ? `✓ ${sug}` : `   ${sug}`,
+            bold: idx === 0,
+            shortcut: idx === 0 ? 'Accept' : undefined,
+            onClick: () => applyLiveSpellFix(hitIssue, sug),
+          });
+        });
+        const dupCount = spellMatchesRef.current.filter((m) => m.word === hitIssue.word).length;
+        if (dupCount > 1) {
+          items.push({
+            label: `Accept &All "${hitIssue.word}" → "${sugs[0]}"`,
+            onClick: () => applyLiveSpellFixAll(hitIssue, sugs[0]),
+          });
+        }
+      } else {
+        items.push({ label: `(No suggestions for "${hitIssue.word}")`, disabled: true });
+      }
+      items.push(
+        { label: `&Ignore "${hitIssue.word}" (ignore.json)`, onClick: () => applyLiveSpellIgnore(hitIssue) },
+        { label: 'S&pelling and grammar v2...', shortcut: 'F7', onClick: openSpellCheck },
+        { sep: true },
+      );
+    }
+
+    items.push(
       { label: 'Cu&t', disabled: !hasSel, onClick: () => exec('cut', null, true) },
       { label: '&Copy', disabled: !hasSel && !clickedImg, onClick: () => (hasSel ? exec('copy', null, true) : null) },
       { label: '&Paste', onClick: pasteClipboard },
@@ -1479,6 +2693,7 @@ export default function WordPad({ win, props, active }) {
         ],
       },
       { label: 'B&ullet Style', onClick: () => exec('insertUnorderedList', null, true) },
+      ...(!hitIssue ? [{ label: 'S&pelling and grammar v2...', shortcut: 'F7', onClick: openSpellCheck }] : []),
       { sep: true },
       { label: voice.listening ? '⏸️ &Voice Dictation: Stop' : '🎙️ &Voice Dictation: Start', onClick: () => voice.toggle() },
       {
@@ -1490,7 +2705,7 @@ export default function WordPad({ win, props, active }) {
           onClick: () => voice.changeLang(l.id),
         })),
       },
-    ];
+    );
     if (clickedImg) {
       items.push({ sep: true }, { label: 'Send Image to &Paint', onClick: sendToPaint });
     }
@@ -1506,6 +2721,8 @@ export default function WordPad({ win, props, active }) {
       else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); openFromC(); }
       else if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newDoc(); }
       else if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); findText(); }
+      else if (e.ctrlKey && e.key.toLowerCase() === 'h') { e.preventDefault(); openReplaceDialog(); }
+      else if (e.key === 'F7') { e.preventDefault(); openSpellCheck(); }
     };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
@@ -1515,12 +2732,14 @@ export default function WordPad({ win, props, active }) {
     { label: '&File', items: [
       { label: '&New', shortcut: 'Ctrl+N', onClick: newDoc },
       { label: '&Open (Drive C:)...', shortcut: 'Ctrl+O', onClick: openFromC },
-      { label: 'Open from &Local PC (RTF / HTML / ZIP)...', shortcut: 'Ctrl+Shift+O', onClick: openFromPC },
+      { label: 'Open from &Local PC (DOCX / DOC / RTF / HTML / ZIP)...', shortcut: 'Ctrl+Shift+O', onClick: openFromPC },
       { sep: true },
       { label: '&Save', shortcut: 'Ctrl+S', onClick: () => save(false) },
       { label: 'Save &As (Drive C:)...', onClick: () => saveToC(true) },
       { label: 'Save to Local &PC...', shortcut: 'Ctrl+Shift+S', onClick: () => saveToLocalPC(false) },
       { sep: true },
+      { label: 'Export as Word Document (.&docx) to PC...', onClick: () => saveDocxToPC(true) },
+      { label: 'Export as Word Document (.docx) to &C:\\...', onClick: () => saveDocxToC(true) },
       { label: 'Export as &RTF (.rtf) to PC...', onClick: () => saveToLocalPC(true, 'rtf') },
       { label: 'Export as &HTML (.html) to PC...', onClick: () => saveToLocalPC(true, 'html') },
       { label: 'Export as HTML (.html) to &C:\\...', onClick: () => saveToC(true, 'html') },
@@ -1546,11 +2765,14 @@ export default function WordPad({ win, props, active }) {
       { label: 'Select &All', shortcut: 'Ctrl+A', onClick: () => exec('selectAll') },
       { sep: true },
       { label: '&Find...', shortcut: 'Ctrl+F', onClick: findText },
+      { label: '&Replace...', shortcut: 'Ctrl+H', onClick: openReplaceDialog },
+      { label: '&Spelling and grammar v2...', shortcut: 'F7', onClick: openSpellCheck },
     ] },
     { label: '&View', items: [
       { label: '&Toolbar', checked: showToolbar, onClick: () => setShowToolbar(!showToolbar) },
       { label: '&Format Bar', checked: showFormatBar, onClick: () => setShowFormatBar(!showFormatBar) },
       { label: '&Ruler', checked: showRuler, onClick: () => setShowRuler(!showRuler) },
+      { label: '&Spell Check', checked: liveSpellOn, onClick: toggleAutoSpell },
       { sep: true },
       { label: '&Word 95 Skin Mode', checked: skinMode === 'word95', onClick: () => setSkinMode((m) => (m === 'word95' ? 'wordpad' : 'word95')) },
       ...(skinMode === 'word95'
@@ -1566,6 +2788,7 @@ export default function WordPad({ win, props, active }) {
       { label: 'Picture from Drive &C:...', onClick: insertImageFromC },
       { sep: true },
       { label: '&Table...', onClick: insertTable },
+      { label: '&Symbol (Ω)...', onClick: () => { captureSelection(); setShowSymbolPop(true); } },
       { label: '&Date and Time', onClick: insertDateTime },
       { label: '&Horizontal Rule', onClick: () => exec('insertHorizontalRule') },
     ] },
@@ -1576,6 +2799,7 @@ export default function WordPad({ win, props, active }) {
       { label: 'Format &Painter', checked: !!painterFmt, onClick: toggleFormatPainter },
       { sep: true },
       { label: 'Clear &Highlight Background', onClick: () => applyHighlight('transparent') },
+      { label: '&Clear Formatting', onClick: clearFormatting },
       { sep: true },
       { label: 'Bullet &Style', onClick: () => exec('insertUnorderedList') },
       { label: '&Numbered List', onClick: () => exec('insertOrderedList') },
@@ -1643,6 +2867,7 @@ export default function WordPad({ win, props, active }) {
           <button className="btn tool" title="Export HTML + images/ folder (.zip)" onClick={saveHtmlZipToPC}><WpIcon name="zip" /></button>
           <span className="tb-div" />
           {!isW95 && <button className="btn tool" title="Undo" onClick={() => exec('undo')}><WpIcon name="undo" /></button>}
+          <button className="btn tool" title="Spelling and grammar v2 (F7) — selected text or full document" onMouseDown={(e) => { e.preventDefault(); captureSelection(); }} onClick={openSpellCheck}><WpIcon name="spell" /></button>
           <button className="btn tool" title="Find" onClick={findText}><WpIcon name="find" /></button>
           <button className="btn tool" title="Insert Date/Time" onClick={insertDateTime}><WpIcon name="date" /></button>
           {isW95 && (
@@ -1656,7 +2881,7 @@ export default function WordPad({ win, props, active }) {
               </button>
               <select
                 className="field"
-                style={{ height: 22, padding: '0 3px', width: 54 }}
+                style={{ height: 22, padding: '0 3px', width: 60 }}
                 title="Zoom"
                 value={zoomPct}
                 onChange={(e) => setZoomPct(Number(e.target.value))}
@@ -1724,7 +2949,7 @@ export default function WordPad({ win, props, active }) {
           <select className="field" style={{ height: 22, padding: '0 4px' }} value={font} onChange={(e) => { setFont(e.target.value); exec('fontName', e.target.value, true); }}>
             {FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
           </select>
-          <select className="field" style={{ height: 22, padding: '0 4px', width: 52 }} value={fontSize} onChange={(e) => { setFontSize(e.target.value); exec('fontSize', e.target.value, true); }}>
+          <select className="field" style={{ height: 22, padding: '0 4px', width: 60 }} value={fontSize} onChange={(e) => { setFontSize(e.target.value); exec('fontSize', e.target.value, true); }}>
             {SIZES.map(([val, pt]) => <option key={val} value={val}>{pt} pt</option>)}
           </select>
           <span className="tb-div" />
@@ -1740,6 +2965,7 @@ export default function WordPad({ win, props, active }) {
             <input type="color" value={bgColor} onChange={(e) => applyHighlight(e.target.value)} style={{ position: 'absolute', inset: 0, opacity: 0, width: '100%', cursor: 'pointer' }} />
           </label>
           <button className="btn tool" title="Clear Highlight Background" onMouseDown={(e) => { e.preventDefault(); applyHighlight('transparent'); }}><WpIcon name="clear-highlight" /></button>
+          <button className="btn tool" title="Clear Formatting" onMouseDown={(e) => { e.preventDefault(); clearFormatting(); }}><WpIcon name="clear-format" /></button>
           <span className="tb-div" />
           <button className={'btn tool ' + (fmtState.align === 'left' ? 'pressed' : '')} title="Align Left" onMouseDown={(e) => { e.preventDefault(); exec('justifyLeft'); }}><WpIcon name="align-left" /></button>
           <button className={'btn tool ' + (fmtState.align === 'center' ? 'pressed' : '')} title="Center" onMouseDown={(e) => { e.preventDefault(); exec('justifyCenter'); }}><WpIcon name="align-center" /></button>
@@ -1754,28 +2980,99 @@ export default function WordPad({ win, props, active }) {
               <button className={'btn tool ' + (fmtState.border ? 'pressed' : '')} title="Toggle Paragraph Border" onMouseDown={(e) => { e.preventDefault(); toggleParagraphBorder(); }}><WpIcon name="border" /></button>
             </>
           )}
+          <div className="wp-sym-wrap" ref={symbolPopRef}>
+            <button
+              className={'btn tool ' + (showSymbolPop ? 'pressed' : '')}
+              title="Insert Special Symbol (Ω)"
+              onMouseDown={(e) => { e.preventDefault(); captureSelection(); }}
+              onClick={() => setShowSymbolPop((v) => !v)}
+            >
+              <WpIcon name="symbol" />
+            </button>
+            {showSymbolPop && (
+              <div className="wp-sym-pop" onMouseDown={(e) => e.preventDefault()}>
+                <div className="wp-sym-title">
+                  <span>Insert Symbol</span>
+                  <button type="button" className="btn" style={{ minWidth: 0, height: 15, padding: '0 4px', fontSize: 9 }} onClick={() => setShowSymbolPop(false)}>×</button>
+                </div>
+                <div className="wp-sym-grid">
+                  {SPECIAL_SYMBOLS.map((sym) => (
+                    <button
+                      key={sym}
+                      type="button"
+                      className="btn wp-sym-btn"
+                      title={`Insert ${sym}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => insertSymbolChar(sym)}
+                    >
+                      {sym}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       )}
-      {showRuler && (
-        <div className="wp-ruler-bar" onDoubleClick={resetCurrentMargins} title="Drag Left / Right margin markers to adjust paragraph L/R margins (double-click to reset)">
-          {isW95 && (
-            <button
-              type="button"
-              className="wp-ruler-corner"
-              title="Reset Paragraph Margins (0px)"
-              onClick={resetCurrentMargins}
+      {showRuler && (() => {
+        const z = rulerGeom.zoom || 1;
+        const visL = Math.min(rulerGeom.width, Math.round(rulerLeft * z));
+        const visR = Math.min(rulerGeom.width, Math.round(rulerRight * z));
+        const maxInches = Math.max(1, Math.floor((rulerGeom.logicalWidth - 10) / 96));
+        const inches = Array.from({ length: maxInches }, (_, idx) => idx + 1);
+        const tick8 = Math.max(4, +(12 * z).toFixed(2));
+        const tick4 = Math.max(8, +(24 * z).toFixed(2));
+        const tick2 = Math.max(16, +(48 * z).toFixed(2));
+        const tickStyle = {
+          backgroundImage: [
+            `repeating-linear-gradient(90deg, #808080 0 1px, transparent 1px ${tick8}px)`,
+            `repeating-linear-gradient(90deg, #606060 0 1px, transparent 1px ${tick4}px)`,
+            `repeating-linear-gradient(90deg, #404040 0 1px, transparent 1px ${tick2}px)`,
+          ].join(', '),
+          backgroundSize: '100% 3px, 100% 5px, 100% 7px',
+          backgroundRepeat: 'no-repeat',
+          backgroundPosition: 'bottom left',
+        };
+        return (
+          <div
+            className="wp-ruler-bar"
+            ref={rulerBarRef}
+            onDoubleClick={resetCurrentMargins}
+            title="Drag Left / Right margin markers to adjust paragraph L/R margins (double-click to reset)"
+          >
+            {isW95 && (
+              <button
+                type="button"
+                className="wp-ruler-corner"
+                title="Reset Paragraph Margins (0px)"
+                onClick={resetCurrentMargins}
+              >
+                L
+              </button>
+            )}
+            {isW95 && word95View === 'page' && rulerGeom.pLeft > 0 && (
+              <div
+                className="wp-ruler-pagemargin l"
+                style={{ left: rulerGeom.left - rulerGeom.pLeft, width: rulerGeom.pLeft }}
+              />
+            )}
+            {isW95 && word95View === 'page' && rulerGeom.pRight > 0 && (
+              <div
+                className="wp-ruler-pagemargin r"
+                style={{ left: rulerGeom.left + rulerGeom.width, width: rulerGeom.pRight }}
+              />
+            )}
+            <div
+              className="wp-ruler-track"
+              ref={rulerTrackRef}
+              style={{ left: rulerGeom.left, width: rulerGeom.width }}
             >
-              L
-            </button>
-          )}
-          <div className="wp-ruler-inner">
-            <div className="wp-ruler-track" ref={rulerTrackRef}>
-              <div className="wp-ruler-shade l" style={{ width: rulerLeft }} />
-              <div className="wp-ruler-shade r" style={{ width: rulerRight }} />
-              <div className="wp-ruler-ticks">
+              <div className="wp-ruler-shade l" style={{ width: visL }} />
+              <div className="wp-ruler-shade r" style={{ width: visR }} />
+              <div className="wp-ruler-ticks" style={tickStyle}>
                 <div className="wp-ruler-nums">
-                  {[1, 2, 3, 4, 5, 6, 7].map((inch) => (
-                    <span key={inch} className="wp-ruler-num" style={{ left: inch * 96 }}>
+                  {inches.map((inch) => (
+                    <span key={inch} className="wp-ruler-num" style={{ left: Math.round(inch * 96 * z) }}>
                       {inch}
                     </span>
                   ))}
@@ -1783,7 +3080,7 @@ export default function WordPad({ win, props, active }) {
               </div>
               <div
                 className="wp-rmark l"
-                style={{ left: rulerLeft }}
+                style={{ left: visL }}
                 title={`Left Paragraph Margin: ${rulerLeft}px (drag to adjust)`}
                 onPointerDown={(e) => startRulerDrag('l', e)}
               >
@@ -1795,7 +3092,7 @@ export default function WordPad({ win, props, active }) {
               </div>
               <div
                 className="wp-rmark r"
-                style={{ right: rulerRight }}
+                style={{ right: visR }}
                 title={`Right Paragraph Margin: ${rulerRight}px (drag to adjust)`}
                 onPointerDown={(e) => startRulerDrag('r', e)}
               >
@@ -1804,31 +3101,104 @@ export default function WordPad({ win, props, active }) {
                 </svg>
               </div>
             </div>
+            {rulerDrag && (
+              <div className="wp-ruler-tip" style={{ left: rulerDrag.x + 10, top: rulerDrag.y - 22 }}>
+                {rulerDrag.side === 'l' ? 'Left' : 'Right'} Margin: {rulerDrag.px}px ({(rulerDrag.px / 96).toFixed(2)}")
+              </div>
+            )}
           </div>
-          {rulerDrag && (
-            <div className="wp-ruler-tip" style={{ left: rulerDrag.x + 10, top: rulerDrag.y - 22 }}>
-              {rulerDrag.side === 'l' ? 'Left' : 'Right'} Margin: {rulerDrag.px}px
-            </div>
+        );
+      })()}
+      <div className="field wp-scroll" ref={scrollBoxRef} onScroll={syncOverlays}>
+        <div className="wp-scroll-inner" ref={scrollInnerRef}>
+          <div
+            ref={ed}
+            className={`wp-page${showMarks ? ' wp-show-marks' : ''}${painterFmt ? ' wp-painter-active' : ''}`}
+            style={{ zoom: isW95 && zoomPct !== 100 ? zoomPct / 100 : undefined }}
+            contentEditable
+            spellCheck={false}
+            suppressContentEditableWarning
+            onLoadCapture={syncOverlays}
+            onPointerDown={(e) => {
+              const im = e.target?.closest?.('img');
+              selectedImgRef.current = im && ed.current?.contains(im) ? im : null;
+              const cell = e.target?.closest?.('td, th');
+              const tbl = cell ? cell.closest('table') : e.target?.closest?.('table');
+              if (tbl && ed.current?.contains(tbl)) {
+                activeTableRef.current = tbl;
+                activeCellRef.current = cell || tbl.querySelector('td, th');
+              } else {
+                activeTableRef.current = null;
+                activeCellRef.current = null;
+              }
+              requestAnimationFrame(syncOverlays);
+            }}
+            onInput={() => { setDirty(true); updateWordCount(); captureSelection(); scheduleLiveSpellCheck(300, 1500); }}
+            onKeyDown={handleEditorKeyDown}
+            onKeyUp={captureSelection}
+            onMouseUp={() => { applyPainterFormatIfArmed(); captureSelection(); }}
+            onFocus={syncFromCaret}
+            onContextMenu={editorContextMenu}
+          />
+          {tblBox && !imgBox && (
+            <>
+              <div
+                className="wp-tbl-outline"
+                style={{ left: tblBox.left, top: tblBox.top, width: tblBox.width, height: tblBox.height }}
+              />
+              <div
+                className="wp-float-bar"
+                style={{
+                  left: Math.max(4, tblBox.left),
+                  top: tblBox.top >= 25 ? tblBox.top - 23 : tblBox.top + tblBox.height + 3,
+                }}
+                onMouseDown={(e) => e.preventDefault()}
+              >
+                <span className="wp-fb-lbl">Table</span>
+                <button type="button" className="btn" title="Add Row Below" onClick={() => tableAction('addRow')}>+Row</button>
+                <button type="button" className="btn" title="Delete Active Row" onClick={() => tableAction('delRow')}>-Row</button>
+                <button type="button" className="btn" title="Add Column Right" onClick={() => tableAction('addCol')}>+Col</button>
+                <button type="button" className="btn" title="Delete Active Column" onClick={() => tableAction('delCol')}>-Col</button>
+                <span className="wp-float-sep" />
+                <button type="button" className="btn" title="Toggle Header Row" onClick={() => tableAction('toggleHeader')}>Hdr</button>
+                <button type="button" className="btn" title="Toggle Table Borders" onClick={() => tableAction('toggleBorders')}>Bdr</button>
+                <button type="button" className="btn" title="Delete Table" onClick={() => tableAction('delTable')}>Del</button>
+              </div>
+            </>
+          )}
+          {imgBox && (
+            <>
+              <div
+                className="wp-img-handle"
+                style={{ left: imgBox.left, top: imgBox.top, width: imgBox.width, height: imgBox.height }}
+              >
+                <div className="wp-img-grip mr" title="Drag to resize width" onPointerDown={(e) => startImgResize('mr', e)} />
+                <div className="wp-img-grip bm" title="Drag to resize height (keeps aspect ratio)" onPointerDown={(e) => startImgResize('bm', e)} />
+                <div className="wp-img-grip br" title="Drag corner to resize (keeps aspect ratio)" onPointerDown={(e) => startImgResize('br', e)} />
+                {imgDragDim && <div className="wp-img-size-tip">{imgDragDim.w} × {imgDragDim.h} px</div>}
+              </div>
+              <div
+                className="wp-float-bar"
+                style={{
+                  left: Math.max(4, imgBox.left),
+                  top: imgBox.top >= 25 ? imgBox.top - 23 : imgBox.top + imgBox.height + 3,
+                }}
+                onMouseDown={(e) => e.preventDefault()}
+              >
+                <button type="button" className="btn" title="Resize to 25%" onClick={() => setImgWidthPct(25)}>25%</button>
+                <button type="button" className="btn" title="Resize to 50%" onClick={() => setImgWidthPct(50)}>50%</button>
+                <button type="button" className="btn" title="Reset to 100%" onClick={() => setImgWidthPct(100)}>100%</button>
+                <span className="wp-float-sep" />
+                <button type="button" className="btn" title="Align Left" onClick={() => alignSelectedImg('left')}>L</button>
+                <button type="button" className="btn" title="Align Center" onClick={() => alignSelectedImg('center')}>C</button>
+                <button type="button" className="btn" title="Align Right" onClick={() => alignSelectedImg('right')}>R</button>
+                <span className="wp-float-sep" />
+                <button type="button" className="btn" title="Send Image to Paint" onClick={sendToPaint}>Paint</button>
+                <button type="button" className="btn" title="Remove Image" onClick={deleteSelectedImg}>Del</button>
+              </div>
+            </>
           )}
         </div>
-      )}
-      <div className="field wp-scroll">
-        <div
-          ref={ed}
-          className={`wp-page${showMarks ? ' wp-show-marks' : ''}${painterFmt ? ' wp-painter-active' : ''}`}
-          style={{ zoom: isW95 && zoomPct !== 100 ? zoomPct / 100 : undefined }}
-          contentEditable
-          suppressContentEditableWarning
-          onPointerDown={(e) => {
-            const im = e.target?.closest?.('img');
-            if (im) selectedImgRef.current = im;
-          }}
-          onInput={() => { setDirty(true); updateWordCount(); captureSelection(); }}
-          onKeyUp={captureSelection}
-          onMouseUp={() => { applyPainterFormatIfArmed(); captureSelection(); }}
-          onFocus={syncFromCaret}
-          onContextMenu={editorContextMenu}
-        />
       </div>
       <StatusBar>
         {isW95 ? (
@@ -1861,7 +3231,7 @@ export default function WordPad({ win, props, active }) {
                   </svg>
                 </button>
               </span>
-              {voice.listening ? `🎙️ ${voice.interim || 'Listening...'}` : `Page 1  Sec 1  Ln ${cursorPos.ln}  Col ${cursorPos.col}  |  ${sourceLabel}${dirty ? ' *' : ''}`}
+              {voice.listening ? `🎙️ [${voice.activeLang === 'en-GB' ? 'GB' : 'GR'}] ${voice.interim || 'Listening...'}` : `Page 1  Sec 1  Ln ${cursorPos.ln}  Col ${cursorPos.col}  |  ${sourceLabel}${dirty ? ' *' : ''}`}
             </span>
             <span>L:{rulerLeft} R:{rulerRight}</span>
             <span>Format: {format.toUpperCase()}</span>
@@ -1869,7 +3239,7 @@ export default function WordPad({ win, props, active }) {
           </>
         ) : (
           <>
-            <span>{voice.listening ? `🎙️ ${voice.interim || 'Listening...'}` : `${sourceLabel}${dirty ? ' *' : ''}`}</span>
+            <span>{voice.listening ? `🎙️ [${voice.activeLang === 'en-GB' ? 'GB' : 'GR'}] ${voice.interim || 'Listening...'}` : `${sourceLabel}${dirty ? ' *' : ''}`}</span>
             <span>L:{rulerLeft} R:{rulerRight}</span>
             <span>Format: {format.toUpperCase()}</span>
             <span>{wordCount} words</span>
