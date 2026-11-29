@@ -368,7 +368,39 @@ function parseStyles(xmlText) {
   return { styles, defaultRun };
 }
 
-function renderRunHtml(rEl, rels, inheritedRun = {}) {
+function detectDocxDrawingAlign(drawingEl) {
+  const anchor = findDescendant(drawingEl, 'anchor') || (drawingEl.localName === 'anchor' ? drawingEl : null);
+  if (!anchor) return null;
+  const posH = directChild(anchor, 'positionH');
+  if (!posH) return null;
+  const alignEl = directChild(posH, 'align');
+  const alignVal = alignEl?.textContent?.trim().toLowerCase();
+  if (alignVal === 'left' || alignVal === 'center' || alignVal === 'right') return alignVal;
+  const relFrom = (getAttr(posH, 'relativeFrom') || '').toLowerCase();
+  const offsetEl = directChild(posH, 'posOffset');
+  if (offsetEl && (relFrom === 'column' || relFrom === 'margin' || relFrom === 'page' || !relFrom)) {
+    const emu = parseInt(offsetEl.textContent?.trim() || '', 10);
+    if (!Number.isNaN(emu)) {
+      if (emu >= 2200000) return 'right';
+      if (emu >= 900000) return 'center';
+      if (emu >= 0) return 'left';
+    }
+  }
+  return null;
+}
+
+function detectVmlPictAlign(pictEl) {
+  const shape = findDescendant(pictEl, 'shape');
+  const st = shape ? (getAttr(shape, 'style') || '').toLowerCase() : '';
+  if (!st) return null;
+  const mPos = st.match(/mso-position-horizontal\s*:\s*(left|center|right)/i);
+  if (mPos) return mPos[1].toLowerCase();
+  const mFloat = st.match(/float\s*:\s*(left|right)/i);
+  if (mFloat) return mFloat[1].toLowerCase();
+  return null;
+}
+
+function renderRunHtml(rEl, rels, inheritedRun = {}, metaOut = null) {
   const rPr = directChild(rEl, 'rPr');
   const props = { ...inheritedRun, ...extractRunProps(rPr) };
 
@@ -389,6 +421,8 @@ function renderRunHtml(rEl, rels, inheritedRun = {}) {
       const hit = rId ? rels.get(rId) : null;
       if (hit && hit.kind === 'image') {
         const extEl = findDescendant(c, 'extent');
+        const imgAlign = detectDocxDrawingAlign(c);
+        if (imgAlign && metaOut && !metaOut.imgAlign) metaOut.imgAlign = imgAlign;
         let style = 'max-width:100%;height:auto;';
         if (extEl) {
           const cx = parseInt(getAttr(extEl, 'cx') || '0', 10);
@@ -404,6 +438,8 @@ function renderRunHtml(rEl, rels, inheritedRun = {}) {
       const rId = imgData ? getAttr(imgData, 'id') : null;
       const hit = rId ? rels.get(rId) : null;
       if (hit && hit.kind === 'image') {
+        const imgAlign = detectVmlPictAlign(c);
+        if (imgAlign && metaOut && !metaOut.imgAlign) metaOut.imgAlign = imgAlign;
         parts.push(`<img src="${hit.dataUri}" alt="${escHtml(hit.filename)}" data-filename="${escHtml(hit.filename)}" style="max-width:100%;height:auto;" />`);
       }
     }
@@ -475,11 +511,12 @@ function extractParagraph(pEl, ctx) {
 
   const baseRun = { ...defaultRun, ...(styleInfo?.run || {}), ...(extractRunProps(pPr ? directChild(pPr, 'rPr') : null)) };
   const innerParts = [];
+  const runMeta = { imgAlign: null };
 
   const walkParaChild = (node) => {
     const ln = node.localName;
     if (ln === 'r') {
-      const rHtml = renderRunHtml(node, rels, baseRun);
+      const rHtml = renderRunHtml(node, rels, baseRun, runMeta);
       if (rHtml) innerParts.push(rHtml);
     } else if (ln === 'hyperlink') {
       const rId = getAttr(node, 'id');
@@ -487,7 +524,7 @@ function extractParagraph(pEl, ctx) {
       const linkChunks = [];
       for (const ch of directChildren(node)) {
         if (ch.localName === 'r') {
-          const h = renderRunHtml(ch, rels, baseRun);
+          const h = renderRunHtml(ch, rels, baseRun, runMeta);
           if (h) linkChunks.push(h);
         }
       }
@@ -508,6 +545,9 @@ function extractParagraph(pEl, ctx) {
   for (const ch of directChildren(pEl)) walkParaChild(ch);
 
   const innerHtml = innerParts.join('') || '<br>';
+  if (runMeta.imgAlign && !blockStyle.some((s) => s.startsWith('text-align:'))) {
+    blockStyle.push(`text-align:${runMeta.imgAlign}`);
+  }
   const styleAttr = blockStyle.length ? ` style="${blockStyle.join(';')}"` : '';
   return {
     listType,
@@ -690,9 +730,16 @@ async function resolveAndResizeImageForDocx(imgEl, idx) {
       natW = loaded.naturalWidth;
       natH = loaded.naturalHeight;
 
-      // Determine requested display width (CSS/attr), then clamp to MAX_EXPORT_IMG_WIDTH (580px) keeping aspect ratio
-      const attrW = parseFloat(imgEl.style?.width || imgEl.getAttribute('width') || '0');
-      let targetW = attrW > 0 ? Math.min(natW, attrW) : natW;
+      // Determine requested display width (CSS px / % / attr), then clamp to MAX_EXPORT_IMG_WIDTH (580px) keeping aspect ratio
+      const rawW = (imgEl.style?.width || imgEl.getAttribute('width') || '').trim();
+      let targetW = natW;
+      if (rawW.endsWith('%')) {
+        const pct = parseFloat(rawW);
+        if (pct > 0) targetW = Math.round((pct / 100) * MAX_EXPORT_IMG_WIDTH);
+      } else {
+        const attrW = parseFloat(rawW || '0');
+        if (attrW > 0) targetW = Math.min(natW, attrW);
+      }
       if (targetW > MAX_EXPORT_IMG_WIDTH) targetW = MAX_EXPORT_IMG_WIDTH;
       const targetH = Math.max(1, Math.round(targetW * (natH / natW)));
 
@@ -874,6 +921,20 @@ export async function exportHtmlToDocx(bodyHtml, docTitle = 'Document') {
     for (const ch of node.childNodes) collectInlineRuns(ch, next, runsOut);
   };
 
+  const detectDomImgAlign = (imgEl) => {
+    if (!imgEl) return null;
+    const fl = (imgEl.style?.float || imgEl.style?.cssFloat || '').toLowerCase();
+    if (fl === 'left' || fl === 'right') return fl;
+    const ml = (imgEl.style?.marginLeft || '').toLowerCase();
+    const mr = (imgEl.style?.marginRight || '').toLowerCase();
+    if (ml === 'auto' && mr === 'auto') return 'center';
+    if (ml === 'auto' && mr !== 'auto') return 'right';
+    if (mr === 'auto' && ml !== 'auto') return 'left';
+    const attrAlign = (imgEl.getAttribute?.('align') || '').toLowerCase();
+    if (attrAlign === 'left' || attrAlign === 'center' || attrAlign === 'right') return attrAlign;
+    return null;
+  };
+
   const emitParagraph = (el, opts = {}) => {
     const tag = el.tagName ? el.tagName.toLowerCase() : 'p';
     const st = el.style;
@@ -898,7 +959,11 @@ export async function exportHtmlToDocx(bodyHtml, docTitle = 'Document') {
       pPrTags.push(`<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${opts.listNumId}"/></w:numPr>`);
     }
 
-    const alignRaw = (st?.textAlign || el.getAttribute?.('align') || '').toLowerCase();
+    let alignRaw = (st?.textAlign || el.getAttribute?.('align') || '').toLowerCase();
+    if (!alignRaw) {
+      const childImg = el.querySelector?.('img');
+      alignRaw = detectDomImgAlign(childImg) || '';
+    }
     const jcMap = { left: 'left', center: 'center', right: 'right', justify: 'both' };
     if (jcMap[alignRaw]) pPrTags.push(`<w:jc w:val="${jcMap[alignRaw]}"/>`);
 
@@ -996,7 +1061,11 @@ export async function exportHtmlToDocx(bodyHtml, docTitle = 'Document') {
     }
     if (tag === 'img') {
       const info = imgDataByEl.get(node);
-      if (info) bodyXml.push(`<w:p>${buildInlineImageRunXml(info.rId, info, nextDocPrId++)}</w:p>`);
+      if (info) {
+        const align = detectDomImgAlign(node);
+        const pPr = align ? `<w:pPr><w:jc w:val="${align}"/></w:pPr>` : '';
+        bodyXml.push(`<w:p>${pPr}${buildInlineImageRunXml(info.rId, info, nextDocPrId++)}</w:p>`);
+      }
       return;
     }
     bodyXml.push(emitParagraph(node));

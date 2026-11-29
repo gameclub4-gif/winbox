@@ -41,10 +41,11 @@ const SIZES = [
 ];
 const DOC_TYPES = [
   {
-    description: 'Word & WordPad Documents (DOCX, DOC, RTF, HTML, ZIP)',
+    description: 'Word, OpenDocument & WordPad Files (DOCX, DOC, ODT, RTF, HTML, ZIP)',
     accept: {
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
       'application/msword': ['.doc'],
+      'application/vnd.oasis.opendocument.text': ['.odt', '.fodt'],
       'application/rtf': ['.rtf'],
       'text/html': ['.html', '.htm'],
       'application/zip': ['.zip'],
@@ -796,11 +797,31 @@ export default function WordPad({ win, props, active }) {
     if (im && el.contains(im)) {
       const ir = im.getBoundingClientRect();
       if (ir.width > 0 && ir.height > 0) {
+        const fl = (im.style?.float || '').toLowerCase();
+        const ml = (im.style?.marginLeft || '').toLowerCase();
+        const mr = (im.style?.marginRight || '').toLowerCase();
+        let align = 'left';
+        if (fl === 'left' || fl === 'right') align = fl;
+        else if (ml === 'auto' && mr === 'auto') align = 'center';
+        else if (ml === 'auto' && mr !== 'auto') align = 'right';
+        else if (mr === 'auto' && ml !== 'auto') align = 'left';
+        else {
+          const blk = im.closest('p, div, li, h1, h2, h3, h4, blockquote, td, th');
+          if (blk && el.contains(blk) && blk !== el) {
+            const ta = (blk.style?.textAlign || getComputedStyle(blk).textAlign || '').toLowerCase();
+            if (ta === 'center' || ta === 'right' || ta === 'left') align = ta;
+          }
+        }
+        const sw = (im.style?.width || '').trim();
+        const widthPct = sw === '25%' ? 25 : sw === '50%' ? 50 : (!sw && !im.getAttribute('width') ? 100 : null);
         setImgBox({
           left: Math.round(ir.left - wr.left),
           top: Math.round(ir.top - wr.top),
           width: Math.round(ir.width),
           height: Math.round(ir.height),
+          align,
+          widthPct,
+          wrapWidth: Math.round(wr.width),
         });
       } else {
         setImgBox(null);
@@ -1304,6 +1325,7 @@ export default function WordPad({ win, props, active }) {
   });
 
   const loadContent = (rawText, filename = '') => {
+    paintSpellHighlights([]);
     const ext = fs.ext(filename);
     let html;
     let nextFmt = 'rtf';
@@ -1339,6 +1361,7 @@ export default function WordPad({ win, props, active }) {
   };
 
   const loadFromBlob = async (blob, filename) => {
+    paintSpellHighlights([]);
     const ext = fs.ext(filename);
     const applyLoadedHtml = (html, nextFmt) => {
       if (ed.current) {
@@ -1365,6 +1388,12 @@ export default function WordPad({ win, props, active }) {
       const { importDocxFromBlob } = await import('../utils/wordDocx.js');
       const res = await importDocxFromBlob(blob, filename);
       applyLoadedHtml(res.html, 'docx');
+      return;
+    }
+    if (ext === 'odt' || ext === 'fodt') {
+      const { importOdtFromBlob } = await import('../utils/wordOdf.js');
+      const res = await importOdtFromBlob(blob, filename);
+      applyLoadedHtml(res.html, 'odt');
       return;
     }
     if (ext === 'doc') {
@@ -1566,6 +1595,76 @@ export default function WordPad({ win, props, active }) {
     }
   };
 
+  const saveOdtToPC = async (forceDialog = false) => {
+    const s = st.current;
+    const rawBase = s.localFile?.name || (s.fileId ? fs.get(s.fileId)?.name : '') || 'Document';
+    const baseName = rawBase.replace(/\.[^.]+$/, '');
+    const suggested = `${baseName}.odt`;
+    const reuseHandle = !forceDialog && s.localFile?.handle && /\.odt$/i.test(s.localFile.name || '') ? s.localFile.handle : null;
+    try {
+      const { exportHtmlToOdt, ODT_MIME } = await import('../utils/wordOdf.js');
+      const { blob } = await exportHtmlToOdt(ed.current?.innerHTML || '<p><br></p>', baseName);
+      const res = await saveLocalFile({
+        data: blob,
+        name: suggested,
+        mime: ODT_MIME,
+        handle: reuseHandle,
+        types: DOC_TYPES,
+        forceDialog: forceDialog || !reuseHandle,
+      });
+      if (!res) return false;
+      const nextLocal = { name: res.name, handle: res.handle || reuseHandle || null };
+      setLocalFile(nextLocal);
+      setFileId(null);
+      setFormat('odt');
+      setDirty(false);
+      st.current.dirty = false;
+      st.current.localFile = nextLocal;
+      return true;
+    } catch (e) {
+      os.msg({ icon: 'error', title: 'WordPad', text: 'Could not export .odt: ' + e.message });
+      return false;
+    }
+  };
+
+  const saveOdtToC = async (as = false) => {
+    const s = st.current;
+    const existingNode = s.fileId ? fs.get(s.fileId) : null;
+    const isExistingOdt = existingNode && /\.odt$/i.test(existingNode.name || '');
+    try {
+      const { exportHtmlToOdt, ODT_MIME } = await import('../utils/wordOdf.js');
+      if (!as && isExistingOdt) {
+        const { blob } = await exportHtmlToOdt(ed.current?.innerHTML || '<p><br></p>', existingNode.name.replace(/\.[^.]+$/, ''));
+        fs.write(existingNode.id, blob, ODT_MIME);
+        setFormat('odt');
+        setDirty(false);
+        st.current.dirty = false;
+        return true;
+      }
+      const baseName = (existingNode?.name || s.localFile?.name || 'Document').replace(/\.[^.]+$/, '');
+      const r = await os.fileDialog({
+        mode: 'save',
+        exts: ['odt'],
+        name: `${baseName}.odt`,
+        title: 'Save OpenDocument Text (.odt) to Drive C:',
+      });
+      if (!r) return false;
+      const { blob } = await exportHtmlToOdt(ed.current?.innerHTML || '<p><br></p>', r.name.replace(/\.[^.]+$/, ''));
+      const node = r.existing
+        ? fs.write(r.existing.id, blob, ODT_MIME)
+        : fs.create({ name: r.name, parent: r.parent, data: blob, mime: ODT_MIME });
+      setFileId(node.id);
+      setLocalFile(null);
+      setFormat('odt');
+      setDirty(false);
+      st.current.dirty = false; st.current.fileId = node.id; st.current.localFile = null;
+      return true;
+    } catch (e) {
+      os.msg({ icon: 'error', title: 'WordPad', text: 'Could not save .odt to C:: ' + e.message });
+      return false;
+    }
+  };
+
   const saveToC = async (as = false, forceExt = null) => {
     const s = st.current;
     if (forceExt === 'zip' || (!as && !forceExt && s.format === 'zip' && s.fileId && /\.zip$/i.test(fs.get(s.fileId)?.name || ''))) {
@@ -1574,16 +1673,20 @@ export default function WordPad({ win, props, active }) {
     if (forceExt === 'docx' || (!as && !forceExt && s.format === 'docx' && s.fileId && /\.docx$/i.test(fs.get(s.fileId)?.name || ''))) {
       return saveDocxToC(false);
     }
+    if (forceExt === 'odt' || (!as && !forceExt && s.format === 'odt' && s.fileId && /\.odt$/i.test(fs.get(s.fileId)?.name || ''))) {
+      return saveOdtToC(false);
+    }
     let id = s.fileId;
     try {
       let targetName = id && fs.get(id) ? fs.get(id).name : s.localFile?.name || `Document.${forceExt || (s.format === 'zip' ? 'html' : s.format)}`;
       if (/\.doc$/i.test(targetName) && !forceExt) targetName = targetName.replace(/\.doc$/i, '.docx');
+      if (/\.fodt$/i.test(targetName) && !forceExt) targetName = targetName.replace(/\.fodt$/i, '.odt');
       if (forceExt) targetName = targetName.replace(/\.\w+$/, '') + '.' + forceExt;
 
-      if (!id || as || !fs.get(id) || forceExt || /\.doc$/i.test(fs.get(id)?.name || '')) {
+      if (!id || as || !fs.get(id) || forceExt || /\.(doc|fodt)$/i.test(fs.get(id)?.name || '')) {
         const r = await os.fileDialog({
           mode: 'save',
-          exts: forceExt ? [forceExt] : ['docx', 'rtf', 'html', 'htm', 'zip'],
+          exts: forceExt ? [forceExt] : ['docx', 'odt', 'rtf', 'html', 'htm', 'zip'],
           name: targetName,
           title: 'Save As (Drive C:)',
         });
@@ -1593,6 +1696,11 @@ export default function WordPad({ win, props, active }) {
           const { blob } = await exportHtmlToDocx(ed.current?.innerHTML || '<p><br></p>', r.name.replace(/\.[^.]+$/, ''));
           id = r.existing ? fs.write(r.existing.id, blob, DOCX_MIME).id : fs.create({ name: r.name, parent: r.parent, data: blob, mime: DOCX_MIME }).id;
           setFormat('docx');
+        } else if (/\.odt$/i.test(r.name)) {
+          const { exportHtmlToOdt, ODT_MIME } = await import('../utils/wordOdf.js');
+          const { blob } = await exportHtmlToOdt(ed.current?.innerHTML || '<p><br></p>', r.name.replace(/\.[^.]+$/, ''));
+          id = r.existing ? fs.write(r.existing.id, blob, ODT_MIME).id : fs.create({ name: r.name, parent: r.parent, data: blob, mime: ODT_MIME }).id;
+          setFormat('odt');
         } else if (/\.zip$/i.test(r.name)) {
           const { packHtmlToZip } = await import('../utils/htmlZip.js');
           const { blob } = await packHtmlToZip(ed.current?.innerHTML || '<p><br></p>', r.name.replace(/\.\w+$/, ''));
@@ -1628,6 +1736,9 @@ export default function WordPad({ win, props, active }) {
     if (forceExt === 'docx' || (!forceExt && (s.format === 'docx' || /\.docx?$/i.test(s.localFile?.name || '')))) {
       return saveDocxToPC(forceDialog);
     }
+    if (forceExt === 'odt' || (!forceExt && (s.format === 'odt' || /\.f?odt$/i.test(s.localFile?.name || '')))) {
+      return saveOdtToPC(forceDialog);
+    }
     let suggested = s.localFile?.name || (s.fileId ? fs.get(s.fileId)?.name : null) || `Document.${forceExt || s.format}`;
     if (forceExt) suggested = suggested.replace(/\.\w+$/, '') + '.' + forceExt;
     const chosenFmt = forceExt ? (forceExt === 'html' ? 'html' : 'rtf') : /\.html?$/i.test(suggested) ? 'html' : s.format === 'html' ? 'html' : 'rtf';
@@ -1648,6 +1759,15 @@ export default function WordPad({ win, props, active }) {
         await saveLocalFile({ data: blob, name: res.name, mime: DOCX_MIME, handle: res.handle || null });
         const nextLocal = { name: res.name, handle: res.handle || null };
         setLocalFile(nextLocal); setFormat('docx'); setDirty(false);
+        st.current.dirty = false; st.current.localFile = nextLocal;
+        return true;
+      }
+      if (/\.odt$/i.test(res.name)) {
+        const { exportHtmlToOdt, ODT_MIME } = await import('../utils/wordOdf.js');
+        const { blob } = await exportHtmlToOdt(ed.current?.innerHTML || '<p><br></p>', res.name.replace(/\.[^.]+$/, ''));
+        await saveLocalFile({ data: blob, name: res.name, mime: ODT_MIME, handle: res.handle || null });
+        const nextLocal = { name: res.name, handle: res.handle || null };
+        setLocalFile(nextLocal); setFormat('odt'); setDirty(false);
         st.current.dirty = false; st.current.localFile = nextLocal;
         return true;
       }
@@ -1704,7 +1824,7 @@ export default function WordPad({ win, props, active }) {
 
   const openFromC = async () => {
     if (!(await confirmDiscard())) return;
-    const n = await os.fileDialog({ mode: 'open', exts: ['docx', 'doc', 'rtf', 'html', 'htm', 'zip', 'txt', 'md'], title: 'Open from Drive C:' });
+    const n = await os.fileDialog({ mode: 'open', exts: ['docx', 'doc', 'odt', 'fodt', 'rtf', 'html', 'htm', 'zip', 'txt', 'md'], title: 'Open from Drive C:' });
     if (n) {
       try {
         await loadFromBlob(fs.toBlob(n), n.name);
@@ -1718,7 +1838,7 @@ export default function WordPad({ win, props, active }) {
 
   const openFromPC = async () => {
     if (!(await confirmDiscard())) return;
-    const picked = await pickLocalFiles({ accept: '.docx,.doc,.rtf,.html,.htm,.zip,.txt,.md', types: DOC_TYPES });
+    const picked = await pickLocalFiles({ accept: '.docx,.doc,.odt,.fodt,.rtf,.html,.htm,.zip,.txt,.md', types: DOC_TYPES });
     if (!picked) return;
     try {
       await loadFromBlob(picked.file, picked.name);
@@ -1755,6 +1875,17 @@ export default function WordPad({ win, props, active }) {
     if (!ok && cmd === 'hiliteColor') {
       ok = document.execCommand('backColor', false, val);
     }
+
+    const im = selectedImgRef.current;
+    if (im && ed.current?.contains(im) && (cmd === 'justifyLeft' || cmd === 'justifyCenter' || cmd === 'justifyRight')) {
+      const dir = cmd === 'justifyCenter' ? 'center' : cmd === 'justifyRight' ? 'right' : 'left';
+      im.style.float = '';
+      im.removeAttribute('align');
+      im.style.display = 'block';
+      im.style.marginLeft = dir === 'center' || dir === 'right' ? 'auto' : '0';
+      im.style.marginRight = dir === 'center' || dir === 'left' ? 'auto' : '0';
+    }
+
     captureSelection();
     setDirty(true);
     updateWordCount();
@@ -2163,19 +2294,49 @@ export default function WordPad({ win, props, active }) {
     e.preventDefault();
     e.stopPropagation();
     const im = selectedImgRef.current;
-    if (!im || !ed.current?.contains(im)) return;
-    const zoom = isW95 && zoomPct !== 100 ? zoomPct / 100 : 1;
+    const el = ed.current;
+    if (!im || !el?.contains(im)) return;
+
+    const elRect = el.getBoundingClientRect();
+    const zoom = el.offsetWidth > 0 && elRect.width > 0
+      ? elRect.width / el.offsetWidth
+      : (isW95 && zoomPct !== 100 ? zoomPct / 100 : 1);
+
     const rect = im.getBoundingClientRect();
     const startW = rect.width;
     const aspect = rect.width > 0 ? rect.height / rect.width : 1;
     const startX = e.clientX;
     const startY = e.clientY;
-    const pageMaxW = Math.max(120, (ed.current.clientWidth || 640) - 40);
+
+    const hostCell = im.closest('td, th');
+    const hostEl = hostCell && el.contains(hostCell) ? hostCell : el;
+    const hostCs = getComputedStyle(hostEl);
+    const hostPad = (parseFloat(hostCs.paddingLeft) || 0) + (parseFloat(hostCs.paddingRight) || 0);
+    const pageMaxW = Math.max(48, Math.round((hostEl.clientWidth || 640) - hostPad));
+
+    const isCentered = (im.style.marginLeft === 'auto' && im.style.marginRight === 'auto') ||
+      ((im.closest('p, div, li, h1, h2, h3, h4, blockquote, td, th')?.style?.textAlign || '').toLowerCase() === 'center' &&
+        im.style.marginLeft !== '0' && im.style.marginRight !== '0');
+
+    im.removeAttribute('width');
+    im.removeAttribute('height');
+
+    const gripTarget = e.currentTarget;
+    const pointerId = e.pointerId;
+    try { gripTarget?.setPointerCapture?.(pointerId); } catch { /* ignore */ }
 
     const onMove = (ev) => {
-      const delta = mode === 'bm'
-        ? (ev.clientY - startY) / Math.max(0.15, aspect)
-        : (ev.clientX - startX);
+      ev.preventDefault();
+      let delta;
+      if (mode === 'bm') {
+        delta = (ev.clientY - startY) / Math.max(0.15, aspect);
+      } else if (mode === 'ml' || mode === 'bl') {
+        const dx = startX - ev.clientX;
+        delta = isCentered ? dx * 2 : dx;
+      } else {
+        const dx = ev.clientX - startX;
+        delta = isCentered ? dx * 2 : dx;
+      }
       const nextCssW = Math.max(24, Math.min(pageMaxW, Math.round((startW + delta) / zoom)));
       im.style.width = `${nextCssW}px`;
       im.style.height = 'auto';
@@ -2184,20 +2345,30 @@ export default function WordPad({ win, props, active }) {
       setImgDragDim({ w: Math.round(curR.width / zoom), h: Math.round(curR.height / zoom) });
       syncOverlays();
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      try {
+        if (gripTarget?.hasPointerCapture?.(pointerId)) gripTarget.releasePointerCapture(pointerId);
+      } catch { /* ignore */ }
+    };
+    const onUp = () => {
+      cleanup();
       setImgDragDim(null);
       setDirty(true);
       syncOverlays();
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const setImgWidthPct = (pct) => {
     const im = selectedImgRef.current;
     if (!im || !ed.current?.contains(im)) return;
+    im.removeAttribute('width');
+    im.removeAttribute('height');
     if (pct === 100) {
       im.style.width = '';
       im.style.height = 'auto';
@@ -2208,21 +2379,24 @@ export default function WordPad({ win, props, active }) {
       im.style.maxWidth = '100%';
     }
     setDirty(true);
+    syncOverlays();
     requestAnimationFrame(syncOverlays);
   };
 
   const alignSelectedImg = (dir) => {
     const im = selectedImgRef.current;
     if (!im || !ed.current?.contains(im)) return;
-    const blk = im.closest('p, div, li, h1, h2, h3, h4, blockquote');
+    im.style.float = '';
+    im.removeAttribute('align');
+    im.style.display = 'block';
+    im.style.marginLeft = dir === 'right' || dir === 'center' ? 'auto' : '0';
+    im.style.marginRight = dir === 'left' || dir === 'center' ? 'auto' : '0';
+    const blk = im.closest('p, div, li, h1, h2, h3, h4, blockquote, td, th');
     if (blk && ed.current.contains(blk) && blk !== ed.current) {
       blk.style.textAlign = dir;
-    } else {
-      im.style.display = 'block';
-      im.style.marginLeft = dir === 'right' || dir === 'center' ? 'auto' : '0';
-      im.style.marginRight = dir === 'left' || dir === 'center' ? 'auto' : '0';
     }
     setDirty(true);
+    syncOverlays();
     requestAnimationFrame(syncOverlays);
   };
 
@@ -2732,7 +2906,7 @@ export default function WordPad({ win, props, active }) {
     { label: '&File', items: [
       { label: '&New', shortcut: 'Ctrl+N', onClick: newDoc },
       { label: '&Open (Drive C:)...', shortcut: 'Ctrl+O', onClick: openFromC },
-      { label: 'Open from &Local PC (DOCX / DOC / RTF / HTML / ZIP)...', shortcut: 'Ctrl+Shift+O', onClick: openFromPC },
+      { label: 'Open from &Local PC (DOCX / DOC / ODT / RTF / HTML / ZIP)...', shortcut: 'Ctrl+Shift+O', onClick: openFromPC },
       { sep: true },
       { label: '&Save', shortcut: 'Ctrl+S', onClick: () => save(false) },
       { label: 'Save &As (Drive C:)...', onClick: () => saveToC(true) },
@@ -2740,6 +2914,8 @@ export default function WordPad({ win, props, active }) {
       { sep: true },
       { label: 'Export as Word Document (.&docx) to PC...', onClick: () => saveDocxToPC(true) },
       { label: 'Export as Word Document (.docx) to &C:\\...', onClick: () => saveDocxToC(true) },
+      { label: 'Export as &OpenDocument (.odt) to PC...', onClick: () => saveOdtToPC(true) },
+      { label: 'Export as OpenDocument (.odt) to C:\\...', onClick: () => saveOdtToC(true) },
       { label: 'Export as &RTF (.rtf) to PC...', onClick: () => saveToLocalPC(true, 'rtf') },
       { label: 'Export as &HTML (.html) to PC...', onClick: () => saveToLocalPC(true, 'html') },
       { label: 'Export as HTML (.html) to &C:\\...', onClick: () => saveToC(true, 'html') },
@@ -2826,7 +3002,7 @@ export default function WordPad({ win, props, active }) {
     { label: '&Help', items: [
       { label: '&Help Topics', onClick: () => os.open('help') },
       { sep: true },
-      { label: skinMode === 'word95' ? '&About Microsoft Word 95' : '&About WordPad', onClick: () => os.msg({ icon: 'info', title: skinMode === 'word95' ? 'About Microsoft Word' : 'About WordPad', text: `${skinMode === 'word95' ? 'Microsoft Word for Windows 95 Skin Mode' : 'WordPad'}\nWindows 95 Smart Edition\nRich Text (.rtf), HTML (.html), HTML+Images ZIP (.zip), Interactive Margin Ruler, and Smart Office Transfer.` }) },
+      { label: skinMode === 'word95' ? '&About Microsoft Word 95' : '&About WordPad', onClick: () => os.msg({ icon: 'info', title: skinMode === 'word95' ? 'About Microsoft Word' : 'About WordPad', text: `${skinMode === 'word95' ? 'Microsoft Word for Windows 95 Skin Mode' : 'WordPad'}\nWindows 95 Smart Edition\nSupports Word (.docx/.doc), OpenDocument (.odt/.fodt), Rich Text (.rtf), HTML (.html/.zip), Interactive Margin Ruler, Spelling & Grammar v2, and Smart Office Transfer.` }) },
     ] },
   ];
 
@@ -3119,6 +3295,9 @@ export default function WordPad({ win, props, active }) {
             spellCheck={false}
             suppressContentEditableWarning
             onLoadCapture={syncOverlays}
+            onDragStart={(e) => {
+              if (e.target?.closest?.('img')) e.preventDefault();
+            }}
             onPointerDown={(e) => {
               const im = e.target?.closest?.('img');
               selectedImgRef.current = im && ed.current?.contains(im) ? im : null;
@@ -3172,26 +3351,28 @@ export default function WordPad({ win, props, active }) {
                 className="wp-img-handle"
                 style={{ left: imgBox.left, top: imgBox.top, width: imgBox.width, height: imgBox.height }}
               >
-                <div className="wp-img-grip mr" title="Drag to resize width" onPointerDown={(e) => startImgResize('mr', e)} />
-                <div className="wp-img-grip bm" title="Drag to resize height (keeps aspect ratio)" onPointerDown={(e) => startImgResize('bm', e)} />
-                <div className="wp-img-grip br" title="Drag corner to resize (keeps aspect ratio)" onPointerDown={(e) => startImgResize('br', e)} />
+                <div className="wp-img-grip ml" title="Drag left edge to resize width" onMouseDown={(e) => e.preventDefault()} onPointerDown={(e) => startImgResize('ml', e)} />
+                <div className="wp-img-grip mr" title="Drag right edge to resize width" onMouseDown={(e) => e.preventDefault()} onPointerDown={(e) => startImgResize('mr', e)} />
+                <div className="wp-img-grip bm" title="Drag bottom edge to resize height (keeps aspect ratio)" onMouseDown={(e) => e.preventDefault()} onPointerDown={(e) => startImgResize('bm', e)} />
+                <div className="wp-img-grip bl" title="Drag bottom-left corner to resize (keeps aspect ratio)" onMouseDown={(e) => e.preventDefault()} onPointerDown={(e) => startImgResize('bl', e)} />
+                <div className="wp-img-grip br" title="Drag bottom-right corner to resize (keeps aspect ratio)" onMouseDown={(e) => e.preventDefault()} onPointerDown={(e) => startImgResize('br', e)} />
                 {imgDragDim && <div className="wp-img-size-tip">{imgDragDim.w} × {imgDragDim.h} px</div>}
               </div>
               <div
                 className="wp-float-bar"
                 style={{
-                  left: Math.max(4, imgBox.left),
-                  top: imgBox.top >= 25 ? imgBox.top - 23 : imgBox.top + imgBox.height + 3,
+                  left: Math.max(4, Math.min(imgBox.left, Math.max(4, (imgBox.wrapWidth || 640) - 270))),
+                  top: imgBox.top >= 26 ? imgBox.top - 25 : imgBox.top + imgBox.height + 5,
                 }}
                 onMouseDown={(e) => e.preventDefault()}
               >
-                <button type="button" className="btn" title="Resize to 25%" onClick={() => setImgWidthPct(25)}>25%</button>
-                <button type="button" className="btn" title="Resize to 50%" onClick={() => setImgWidthPct(50)}>50%</button>
-                <button type="button" className="btn" title="Reset to 100%" onClick={() => setImgWidthPct(100)}>100%</button>
+                <button type="button" className={'btn' + (imgBox.widthPct === 25 ? ' pressed' : '')} title="Resize to 25%" onClick={() => setImgWidthPct(25)}>25%</button>
+                <button type="button" className={'btn' + (imgBox.widthPct === 50 ? ' pressed' : '')} title="Resize to 50%" onClick={() => setImgWidthPct(50)}>50%</button>
+                <button type="button" className={'btn' + (imgBox.widthPct === 100 ? ' pressed' : '')} title="Reset to 100%" onClick={() => setImgWidthPct(100)}>100%</button>
                 <span className="wp-float-sep" />
-                <button type="button" className="btn" title="Align Left" onClick={() => alignSelectedImg('left')}>L</button>
-                <button type="button" className="btn" title="Align Center" onClick={() => alignSelectedImg('center')}>C</button>
-                <button type="button" className="btn" title="Align Right" onClick={() => alignSelectedImg('right')}>R</button>
+                <button type="button" className={'btn' + (imgBox.align === 'left' ? ' pressed' : '')} title="Align Left" onClick={() => alignSelectedImg('left')}>L</button>
+                <button type="button" className={'btn' + (imgBox.align === 'center' ? ' pressed' : '')} title="Align Center" onClick={() => alignSelectedImg('center')}>C</button>
+                <button type="button" className={'btn' + (imgBox.align === 'right' ? ' pressed' : '')} title="Align Right" onClick={() => alignSelectedImg('right')}>R</button>
                 <span className="wp-float-sep" />
                 <button type="button" className="btn" title="Send Image to Paint" onClick={sendToPaint}>Paint</button>
                 <button type="button" className="btn" title="Remove Image" onClick={deleteSelectedImg}>Del</button>

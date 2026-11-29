@@ -150,7 +150,7 @@ export function iconForFile(n) {
   if (n.type === 'folder') return 'folder';
   const e = n.name.split('.').pop().toLowerCase();
   if (e === 'pdf') return 'pdf';
-  if (e === 'docx' || e === 'doc') return 'word95';
+  if (e === 'docx' || e === 'doc' || e === 'odt' || e === 'fodt') return 'word95';
   if (e === 'rtf') return 'wordpad';
   if (['txt', 'md', 'log', 'ini', 'cfg', 'bat', 'json', 'js', 'css', 'html', 'htm', 'csv', 'xml', 'inf'].includes(e)) return 'text';
   if (['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'].includes(e)) return 'image';

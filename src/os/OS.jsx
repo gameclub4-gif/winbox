@@ -132,7 +132,7 @@ export function OSProvider({ children }) {
       else if (e === 'exe' || e === 'com') a.open('dosgames', { fileId: n.id });
       else if (e === 'dll') a.msg({ icon: 'error', title: n.name, text: `${n.name} is a library file and cannot be executed directly.` });
       else if (e === 'rtf') a.open('wordpad', { fileId: n.id });
-      else if (e === 'docx' || e === 'doc') a.open('word95', { fileId: n.id });
+      else if (e === 'docx' || e === 'doc' || e === 'odt' || e === 'fodt') a.open('word95', { fileId: n.id });
       else if (IMG_EXT.includes(e)) a.open('paint', { fileId: n.id });
       else if (MEDIA_EXT.includes(e)) a.open('media', { fileId: n.id });
       else if (RETRO_EXT.includes(e)) a.open('dosgames', { fileId: n.id });
