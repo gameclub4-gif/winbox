@@ -78,7 +78,87 @@ export function ContextMenu({ menu, onClose }) {
   return <div className="ctx raised" ref={ref} style={{ left: pos.x, top: pos.y }}><MenuList items={menu.items} onClose={onClose} /></div>;
 }
 
-export function Dialog({ title, icon, onClose, children, width = 340, className = '' }) {
+export function Dialog({ title, icon, onClose, children, width = 340, className = '', modeless = false, initialPos = null }) {
+  const [pos, setPos] = useState(() => {
+    if (!modeless) return null;
+    if (initialPos && typeof initialPos.left === 'number' && typeof initialPos.top === 'number') {
+      return initialPos;
+    }
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 960;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
+    return {
+      left: Math.max(8, Math.min(vw - width - 18, vw - 16)),
+      top: Math.max(8, Math.min(44, Math.max(8, vh - 360))),
+    };
+  });
+  const dlgRef = useRef(null);
+
+  useEffect(() => {
+    if (!modeless) return;
+    const clamp = () => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const rect = dlgRef.current?.getBoundingClientRect();
+      const dw = rect?.width || width;
+      const dh = rect?.height || 260;
+      setPos((p) => {
+        if (!p) return p;
+        const left = Math.max(4, Math.min(p.left, Math.max(4, vw - dw - 4)));
+        const top = Math.max(4, Math.min(p.top, Math.max(4, vh - Math.min(dh, 120) - 34)));
+        return left === p.left && top === p.top ? p : { left, top };
+      });
+    };
+    clamp();
+    window.addEventListener('resize', clamp);
+    return () => window.removeEventListener('resize', clamp);
+  }, [modeless, width]);
+
+  const startDrag = (e) => {
+    if (!modeless || e.button !== 0 || e.target.closest('.tb-btn')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const sx = e.clientX;
+    const sy = e.clientY;
+    const startLeft = pos?.left ?? 16;
+    const startTop = pos?.top ?? 44;
+    const rect = dlgRef.current?.getBoundingClientRect();
+    const dw = rect?.width || width;
+    const mv = (ev) => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const left = Math.max(4, Math.min(startLeft + (ev.clientX - sx), Math.max(4, vw - dw - 4)));
+      const top = Math.max(4, Math.min(startTop + (ev.clientY - sy), Math.max(4, vh - 60)));
+      setPos({ left, top });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', mv);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', mv);
+    window.addEventListener('pointerup', up);
+  };
+
+  if (modeless) {
+    return (
+      <div
+        ref={dlgRef}
+        className={'window active dialog wp-modeless ' + className}
+        style={{ width, maxWidth: 'calc(100vw - 16px)', left: pos?.left ?? 16, top: pos?.top ?? 44 }}
+        role="dialog"
+        aria-modal="false"
+        aria-label={title}
+        onContextMenu={(e) => e.stopPropagation()}
+      >
+        <div className="titlebar" style={{ cursor: 'move' }} onPointerDown={startDrag}>
+          {icon && <Icon name={icon} size={16} />}
+          <span className="title-text">{title}</span>
+          {onClose && <button className="tb-btn close" onClick={onClose} aria-label="Close"><svg width="8" height="7" viewBox="0 0 8 7"><path d="M0 0h2l2 2 2-2h2L5 3.500 8 7H6L4 5 2 7H0l3-3.500z" /></svg></button>}
+        </div>
+        <div className="dlg-body">{children}</div>
+      </div>
+    );
+  }
+
   return (
     <div className="shield" onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
       <div className={'window active dialog ' + className} style={{ width }} role="dialog" aria-label={title}>
@@ -99,7 +179,7 @@ export function MsgBox({ opts, onDone }) {
   useEffect(() => { ref.current?.focus(); }, []);
   const cancel = buttons.includes('Cancel') ? 'Cancel' : buttons.includes('No') ? 'No' : buttons[buttons.length - 1];
   return (
-    <Dialog title={opts.title || 'Windows 95'} onClose={() => onDone(cancel)} width={opts.width || 340}>
+    <Dialog title={opts.title || 'WinBox 95'} onClose={() => onDone(cancel)} width={opts.width || 340}>
       <div tabIndex={-1} ref={ref} style={{ outline: 'none' }} onKeyDown={(e) => { if (e.key === 'Escape') onDone(cancel); if (e.key === 'Enter' && e.target === ref.current) onDone(buttons[0]); }}>
         <div className="msg-row">
           {opts.icon && <Icon name={opts.icon} size={32} />}
@@ -118,7 +198,7 @@ export function PromptBox({ opts, onDone }) {
   const ref = useRef();
   useEffect(() => { ref.current?.focus(); ref.current?.select(); }, []);
   return (
-    <Dialog title={opts.title || 'Windows 95'} onClose={() => onDone(null)} width={opts.width || 360}>
+    <Dialog title={opts.title || 'WinBox 95'} onClose={() => onDone(null)} width={opts.width || 360}>
       <form onSubmit={(e) => { e.preventDefault(); onDone(v); }}>
         <div className="msg-text" style={{ marginBottom: 8 }}>{opts.label}</div>
         <input ref={ref} className="field" style={{ width: '100%' }} value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && onDone(null)} />

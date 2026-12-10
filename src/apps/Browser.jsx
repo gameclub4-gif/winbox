@@ -127,7 +127,7 @@ export default function Browser({ win, props, active }) {
         docBlob = new Blob([fullHtml], { type: 'text/html;charset=utf-8' });
         kind = 'html';
       } catch (e) {
-        os.msg({ icon: 'error', title: 'Internet Browser', text: e.message });
+        os.msg({ icon: 'error', title: 'WinBox Explorer', text: e.message });
         return;
       }
     } else if (ext === 'rtf' || blob.type === 'application/rtf') {
@@ -191,7 +191,7 @@ export default function Browser({ win, props, active }) {
       await openBlobInBrowser(new Blob([blob], { type: 'application/pdf' }), filename);
     } catch (e) {
       setLoading(false);
-      os.msg({ icon: 'error', title: 'Internet Browser', text: `Could not open PDF (${e.message}). Try "Open in external browser".` });
+      os.msg({ icon: 'error', title: 'WinBox Explorer', text: `Could not open PDF (${e.message}). Try "Open in external browser".` });
     }
   }, [openBlobInBrowser, os]);
 
@@ -203,7 +203,7 @@ export default function Browser({ win, props, active }) {
         ? transfer.payload
         : await SmartTransfer.imageSrcToBlob(String(transfer.payload || ''));
       if (!blob) {
-        os.msg({ icon: 'error', title: 'Internet Browser', text: 'Could not read image payload.' });
+        os.msg({ icon: 'error', title: 'WinBox Explorer', text: 'Could not read image payload.' });
         return false;
       }
       const ext = (blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
@@ -254,7 +254,7 @@ export default function Browser({ win, props, active }) {
       : props.title && url.startsWith('blob:')
         ? props.title
         : host(url) || url;
-  useEffect(() => { os.setTitle(win.id, `${title} - Internet Browser`); }, [title, win.id, os]);
+  useEffect(() => { os.setTitle(win.id, `${title} - WinBox Explorer`); }, [title, win.id, os]);
 
   const nav = useCallback((input) => {
     const u = normalize(input);
@@ -441,7 +441,7 @@ export default function Browser({ win, props, active }) {
 
     const chosen = candidates.length === 1
       ? candidates[0]
-      : await pickImageDialog(os, candidates.slice(0, 24), 'Select Image from Internet Explorer');
+      : await pickImageDialog(os, candidates.slice(0, 24), 'Select Image from WinBox Explorer');
     if (!chosen) return null;
     const blob = await SmartTransfer.imageSrcToBlob(chosen.src);
     if (!blob) {
@@ -583,12 +583,12 @@ export default function Browser({ win, props, active }) {
     try {
       const t = await SmartTransfer.pull({ sourceApp, targetApp: 'browser', kind });
       if (!t) {
-        os.msg({ icon: 'info', title: 'Internet Browser', text: `No content available from ${SmartTransfer.APP_NAMES[sourceApp]}.` });
+        os.msg({ icon: 'info', title: 'WinBox Explorer', text: `No content available from ${SmartTransfer.APP_NAMES[sourceApp]}.` });
         return;
       }
       await receiveTransfer(t);
     } catch (e) {
-      os.msg({ icon: 'error', title: 'Internet Browser', text: e.message });
+      os.msg({ icon: 'error', title: 'WinBox Explorer', text: e.message });
     }
   };
 
@@ -652,14 +652,14 @@ export default function Browser({ win, props, active }) {
     {
       label: '&Send',
       items: () => [
-        { label: 'Send to &Notepad as TXT', disabled: !hasSendText(), onClick: sendToNotepadTxt },
-        { label: 'Send to Notepad as &HTML Source', disabled: !hasSendHtml(), onClick: sendToNotepadHtml },
-        { label: 'Send to &WordPad', disabled: !hasSendText(), onClick: sendToWordPad },
-        { label: 'Send to &Paint (selected image)', disabled: !hasSendImg(), onClick: sendToPaint },
+        { label: 'Send to &WinBox Notes as TXT', disabled: !hasSendText(), onClick: sendToNotepadTxt },
+        { label: 'Send to WinBox Notes as &HTML Source', disabled: !hasSendHtml(), onClick: sendToNotepadHtml },
+        { label: 'Send to &WinBox Pad', disabled: !hasSendText(), onClick: sendToWordPad },
+        { label: 'Send to &WinBox Paint (selected image)', disabled: !hasSendImg(), onClick: sendToPaint },
         { sep: true },
-        { label: 'Get from &WordPad', disabled: !SmartTransfer.canPull('wordpad'), onClick: () => pullFrom('wordpad', 'any') },
-        { label: 'Get from &Notepad', disabled: !SmartTransfer.canPull('notepad'), onClick: () => pullFrom('notepad', 'any') },
-        { label: 'Get from &Paint', disabled: !SmartTransfer.canPull('paint', 'image'), onClick: () => pullFrom('paint', 'image') },
+        { label: 'Get from &WinBox Pad', disabled: !SmartTransfer.canPull('wordpad'), onClick: () => pullFrom('wordpad', 'any') },
+        { label: 'Get from &WinBox Notes', disabled: !SmartTransfer.canPull('notepad'), onClick: () => pullFrom('notepad', 'any') },
+        { label: 'Get from &WinBox Paint', disabled: !SmartTransfer.canPull('paint', 'image'), onClick: () => pullFrom('paint', 'image') },
         { sep: true },
         { label: 'Open &TXT Document...', onClick: () => openFromDevice('txt') },
         { label: 'Open &HTML Document...', onClick: () => openFromDevice('html') },
@@ -673,7 +673,7 @@ export default function Browser({ win, props, active }) {
       label: '&Help',
       items: [
         { label: '&Help Topics', onClick: () => os.open('help') },
-        { label: '&About Internet Browser', onClick: () => os.msg({ icon: 'info', title: 'About', text: 'Internet Browser\nWindows 95 Smart Edition\n\nIncludes Smart Office Transfer, built-in PDF.js viewer, local HTML/ZIP/RTF/Image/TXT support, Compatibility Proxy, and adjustable Security Level.' }) },
+        { label: '&About WinBox Explorer', onClick: () => os.msg({ icon: 'info', title: 'About WinBox Explorer', text: 'WinBox Explorer\nWinBox Explorer Retro Nostalgia\n\nIncludes Smart Office Transfer, built-in PDF.js viewer, local HTML/ZIP/RTF/Image/TXT support, Compatibility Proxy, and adjustable Security Level.' }) },
       ],
     },
   ];

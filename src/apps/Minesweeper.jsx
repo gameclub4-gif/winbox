@@ -53,7 +53,7 @@ export default function Minesweeper({ win }) {
       const best = loadBest(); const t = Math.max(1, S.current.secs ?? 0);
       const time = secsRef.current;
       if (!best[lv] || time < best[lv].time) {
-        const name = await os.prompt({ title: 'Minesweeper', label: `You have the fastest time for ${lv} level (${time}s).\nPlease enter your name:`, value: best[lv]?.name || 'Anonymous' });
+        const name = await os.prompt({ title: 'Retro Mines', label: `You have the fastest time for ${lv} level (${time}s).\nPlease enter your name:`, value: best[lv]?.name || 'Anonymous' });
         best[lv] = { time, name: name || 'Anonymous' };
         try { localStorage.setItem(BEST_KEY, JSON.stringify(best)); } catch (e) { /* ignore */ }
       }
@@ -122,7 +122,11 @@ export default function Minesweeper({ win }) {
         { label: '&Game', items: [{ label: '&New', shortcut: 'F2', onClick: () => reset() }, { sep: true },
           ...Object.keys(LEVELS).map((l) => ({ label: l[0].toUpperCase() + l.slice(1), radio: true, checked: level === l, onClick: () => reset(l) })), { sep: true },
           { label: 'Best &Times...', onClick: showBest }, { sep: true }, { label: 'E&xit', onClick: () => os.close(win.id) }] },
-        { label: '&Help', items: [{ label: '&How to play', onClick: () => os.msg({ icon: 'info', title: 'Minesweeper', text: 'Uncover every square that is not a mine. Numbers show how many mines touch a square.\nLeft-click: reveal. Right-click (or long-press on touch): flag.\nClick a number whose flags match it (or middle-click) to reveal its neighbours.' }) }] },
+        { label: '&Help', items: [
+          { label: '&How to play', onClick: () => os.msg({ icon: 'info', title: 'Retro Mines', text: 'Uncover every square that is not a mine. Numbers show how many mines touch a square.\nLeft-click: reveal. Right-click (or long-press on touch): flag.\nClick a number whose flags match it (or middle-click) to reveal its neighbours.' }) },
+          { sep: true },
+          { label: '&About Retro Mines', onClick: () => os.msg({ icon: 'info', title: 'About Retro Mines', text: 'Retro Mines\nRetro Mines Retro Nostalgia' }) },
+        ] },
       ]} />
       <div className="ms-wrap"><div className="ms-game raised" style={{ zoom: scale }}>
         <div className="ms-head sunken">

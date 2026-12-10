@@ -13,7 +13,7 @@ class Root extends Component {
       return (
         <div style={{ position: "fixed", inset: 0, background: "#008080", display: "flex", alignItems: "center", justifyContent: "center", font: "12px Tahoma, Arial" }}>
           <div style={{ background: "#c0c0c0", padding: 16, border: "2px outset #fff", maxWidth: 420 }}>
-            <b>Windows 95 - Fatal Exception</b>
+            <b>WinBox 95 - Fatal Exception</b>
             <p>An error has occurred. Press the button to restart Windows.</p>
             <pre style={{ whiteSpace: "pre-wrap" }}>{String(this.state.err.message)}</pre>
             <button onClick={() => location.reload()}>Restart</button>

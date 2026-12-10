@@ -34,7 +34,7 @@ export default function Solitaire({ win, active }) {
     hist.current.push(cur.current); if (hist.current.length > 200) hist.current.shift();
     started.current = true;
     setG(n);
-    if (n.found.every((f) => f.length === 13)) { setWon(true); play('win'); os.msg({ icon: 'info', title: 'Solitaire', text: `Congratulations, you won!\nScore: ${n.score}   Time: ${secs}s` }); }
+    if (n.found.every((f) => f.length === 13)) { setWon(true); play('win'); os.msg({ icon: 'info', title: 'Retro Solitaire', text: `Congratulations, you won!\nScore: ${n.score}   Time: ${secs}s` }); }
   };
   const newGame = () => { hist.current = []; started.current = false; setSecs(0); setWon(false); setG(deal()); };
   const undo = () => { const p = hist.current.pop(); if (p) { setG(p); setWon(false); } };
@@ -101,7 +101,11 @@ export default function Solitaire({ win, active }) {
   const menus = [
     { label: '&Game', items: [{ label: '&Deal', shortcut: 'F2', onClick: newGame }, { label: '&Undo', shortcut: 'Ctrl+Z', disabled: !hist.current.length, onClick: undo }, { sep: true },
       { label: 'Draw &One', radio: true, checked: !draw3, onClick: () => { setDraw3(false); newGame(); } }, { label: 'Draw &Three', radio: true, checked: draw3, onClick: () => { setDraw3(true); newGame(); } }, { sep: true }, { label: 'E&xit', onClick: () => os.close(win.id) }] },
-    { label: '&Help', items: [{ label: '&How to play', onClick: () => os.msg({ icon: 'info', title: 'Solitaire', text: 'Build the four foundation piles from Ace to King in suit.\nBuild down in alternating colours on the seven columns.\nDrag cards, or click a card then its destination. Double-click sends a card to a foundation.\nClick the deck to turn over cards.' }) }] },
+    { label: '&Help', items: [
+      { label: '&How to play', onClick: () => os.msg({ icon: 'info', title: 'Retro Solitaire', text: 'Build the four foundation piles from Ace to King in suit.\nBuild down in alternating colours on the seven columns.\nDrag cards, or click a card then its destination. Double-click sends a card to a foundation.\nClick the deck to turn over cards.' }) },
+      { sep: true },
+      { label: '&About Retro Solitaire', onClick: () => os.msg({ icon: 'info', title: 'About Retro Solitaire', text: 'Retro Solitaire\nRetro Solitaire Retro Nostalgia' }) },
+    ] },
   ];
   useEffect(() => {
     if (!active) return;

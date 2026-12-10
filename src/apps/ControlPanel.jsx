@@ -233,13 +233,13 @@ function System({ onClose }) {
     <div className="applet">
       <Tabs tabs={[{ id: 'gen', label: 'General' }, { id: 'disk', label: 'Storage' }]} value={tab} onChange={setTab}>
         {tab === 'gen' && <div style={{ display: 'flex', gap: 14 }}><Icon name="computer" size={48} />
-          <div><b>System:</b><br />&nbsp;&nbsp;Microsoft Windows 95<br />&nbsp;&nbsp;Smart Edition 4.00.950 C<br /><br /><b>Registered to:</b><br />&nbsp;&nbsp;You<br />&nbsp;&nbsp;{location.hostname || 'localhost'}<br /><br />
+          <div><b>System:</b><br />&nbsp;&nbsp;WinBox 95<br />&nbsp;&nbsp;Retro Nostalgia 4.00.950 C<br /><br /><b>Registered to:</b><br />&nbsp;&nbsp;You<br />&nbsp;&nbsp;{location.hostname || 'localhost'}<br /><br />
             <b>Computer:</b><br />{rows.map(([k, v]) => <div key={k} style={{ paddingLeft: 12 }}>{k}: {String(v)}</div>)}</div></div>}
         {tab === 'disk' && <div>
           <div className="groupbox"><span className="gb-title">Drive C:</span>Files stored: {fmtSize(used)}<br />Browser storage used: {est ? fmtSize(est.usage || 0) : '…'} of {est ? fmtSize(est.quota || 0) : '…'}
             <div className="sunken" style={{ height: 16, marginTop: 6, background: '#fff', padding: 2 }}><div style={{ height: '100%', width: `${est ? Math.max(1, ((est.usage || 0) / (est.quota || 1)) * 100) : 1}%`, background: '#000080' }} /></div></div>
           <div className="groupbox"><span className="gb-title">Virtual PC Backup &amp; Restore (.zip)</span>
-            Export or restore your entire Drive C:, custom wallpapers, playlists, bookmarks, and Windows 95 settings in one ZIP file.
+            Export or restore your entire Drive C:, custom wallpapers, playlists, bookmarks, and WinBox 95 settings in one ZIP file.
             <div className="btn-row" style={{ justifyContent: 'flex-start', marginTop: 6 }}>
               <button className="btn default" disabled={busy} onClick={exportBackup}>Export Backup (.zip)...</button>
               <button className="btn" disabled={busy} onClick={restoreBackup}>Restore Backup (.zip)...</button>

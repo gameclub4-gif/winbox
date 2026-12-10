@@ -21,11 +21,11 @@ function buildWelcomePdfBytes() {
     [
       '0.80 0.00 0.00 rg 48 730 34 26 re f',
       '1 1 1 rg BT /F2 18 Tf 58 737 Td (A) Tj ET',
-      '0.10 0.10 0.10 rg BT /F2 22 Tf 94 736 Td (Adobe Acrobat 5.0) Tj ET',
-      '0.40 0.40 0.40 rg BT /F1 10 Tf 48 712 Td (Windows 95 Smart Edition - Built-in PDF, HTML, Text & Image Reader) Tj ET',
+      '0.10 0.10 0.10 rg BT /F2 22 Tf 94 736 Td (WinBox Reader) Tj ET',
+      '0.40 0.40 0.40 rg BT /F1 10 Tf 48 712 Td (WinBox Reader Retro Nostalgia - Built-in PDF, HTML, Text & Image Reader) Tj ET',
       '0.75 0.75 0.75 RG 1 w 48 702 m 564 702 l S',
       '0.00 0.00 0.50 rg BT /F2 13 Tf 48 676 Td (New Feature Highlights) Tj ET',
-      '0.10 0.10 0.10 rg BT /F1 11 Tf 48 654 Td (Adobe Acrobat Reader 5.0 opens local PDF documents, HTML web packages,) Tj ET',
+      '0.10 0.10 0.10 rg BT /F1 11 Tf 48 654 Td (WinBox Reader opens local PDF documents, HTML web packages,) Tj ET',
       'BT /F1 11 Tf 48 638 Td (plain text files, images, and remote .pdf web links using the built-in browser engine.) Tj ET',
       '0.00 0.00 0.50 rg BT /F2 12 Tf 48 604 Td (Workspace & Navigation Controls) Tj ET',
       '0.10 0.10 0.10 rg BT /F1 11 Tf 60 584 Td (* Bookmarks & Thumbnails tabs in the collapsible left navigation pane) Tj ET',
@@ -37,12 +37,12 @@ function buildWelcomePdfBytes() {
       '0.10 0.10 0.10 rg BT /F1 10 Tf 62 472 Td (1. Click "Open File" or drag & drop any .pdf, .html, .zip, .txt, or image file here.) Tj ET',
       'BT /F1 10 Tf 62 456 Td (2. Paste any remote https://.../file.pdf or web URL in the Location bar and press Go.) Tj ET',
       'BT /F1 10 Tf 62 440 Td (3. Use Thumbnails or Bookmarks on the left to jump between pages of this guide.) Tj ET',
-      '0.45 0.45 0.45 rg BT /F1 9 Tf 48 44 Td (Adobe Acrobat Reader 5.0 Guide) Tj 470 0 Td (Page 1 of 3) Tj ET',
+      '0.45 0.45 0.45 rg BT /F1 9 Tf 48 44 Td (WinBox Reader Guide) Tj 470 0 Td (Page 1 of 3) Tj ET',
     ].join('\n'),
     [
       '0.80 0.00 0.00 rg BT /F2 14 Tf 48 738 Td (Supported Local File Formats) Tj ET',
       '0.75 0.75 0.75 RG 1 w 48 728 m 564 728 l S',
-      '0.10 0.10 0.10 rg BT /F1 11 Tf 48 702 Td (Acrobat Reader 5.0 integrates cleanly with both your device and Virtual Drive C:\\) Tj ET',
+      '0.10 0.10 0.10 rg BT /F1 11 Tf 48 702 Td (WinBox Reader integrates cleanly with both your device and Virtual Drive C:\\) Tj ET',
       '0.00 0.00 0.50 rg BT /F2 12 Tf 48 668 Td (1. Portable Document Format (.pdf)) Tj ET',
       '0.10 0.10 0.10 rg BT /F1 11 Tf 60 648 Td (Multi-page rendering via PDF.js, outline bookmarks, live thumbnails, text copy, and search.) Tj ET',
       '0.00 0.00 0.50 rg BT /F2 12 Tf 48 614 Td (2. HTML Pages, RTF & Web ZIP Packages (.html, .htm, .rtf, .zip)) Tj ET',
@@ -51,20 +51,20 @@ function buildWelcomePdfBytes() {
       '0.10 0.10 0.10 rg BT /F1 11 Tf 60 540 Td (Displays readable paper-formatted text with zoom and find support.) Tj ET',
       '0.00 0.00 0.50 rg BT /F2 12 Tf 48 506 Td (4. Raster & Vector Images (.png, .jpg, .gif, .bmp, .webp, .svg)) Tj ET',
       '0.10 0.10 0.10 rg BT /F1 11 Tf 60 486 Td (Inspect artwork with zoom levels, 90-degree rotation, and Fit Page / Fit Width.) Tj ET',
-      '0.45 0.45 0.45 rg BT /F1 9 Tf 48 44 Td (Adobe Acrobat Reader 5.0 Guide) Tj 470 0 Td (Page 2 of 3) Tj ET',
+      '0.45 0.45 0.45 rg BT /F1 9 Tf 48 44 Td (WinBox Reader Guide) Tj 470 0 Td (Page 2 of 3) Tj ET',
     ].join('\n'),
     [
       '0.80 0.00 0.00 rg BT /F2 14 Tf 48 738 Td (Remote .pdf Links & Browser Engine) Tj ET',
       '0.75 0.75 0.75 RG 1 w 48 728 m 564 728 l S',
-      '0.10 0.10 0.10 rg BT /F1 11 Tf 48 702 Td (Enter any URL into the Acrobat Location bar to fetch documents through the built-in) Tj ET',
+      '0.10 0.10 0.10 rg BT /F1 11 Tf 48 702 Td (Enter any URL into the WinBox Reader Location bar to fetch documents through the built-in) Tj ET',
       'BT /F1 11 Tf 48 686 Td (Compatibility Browser Engine (/api/browse):) Tj ET',
-      'BT /F1 11 Tf 60 658 Td (* Direct .pdf URLs are automatically streamed and rendered inside Acrobat Reader 5.0.) Tj ET',
+      'BT /F1 11 Tf 60 658 Td (* Direct .pdf URLs are automatically streamed and rendered inside WinBox Reader.) Tj ET',
       'BT /F1 11 Tf 60 640 Td (* Web pages load inside the built-in browser frame with heading Bookmarks extracted.) Tj ET',
-      'BT /F1 11 Tf 60 622 Td (* Clicking a .pdf link on a loaded web page opens it directly in Acrobat Reader 5.0.) Tj ET',
+      'BT /F1 11 Tf 60 622 Td (* Clicking a .pdf link on a loaded web page opens it directly in WinBox Reader.) Tj ET',
       '0.00 0.00 0.50 rg BT /F2 12 Tf 48 584 Td (Keyboard Shortcuts) Tj ET',
       '0.10 0.10 0.10 rg BT /F1 11 Tf 60 564 Td (Ctrl+O : Open local file/PDF     Ctrl+F : Find text     Ctrl+G : Go to page) Tj ET',
       'BT /F1 11 Tf 60 546 Td (PgUp / PgDn : Previous / Next page   F6 : Toggle Navigation Pane) Tj ET',
-      '0.45 0.45 0.45 rg BT /F1 9 Tf 48 44 Td (Adobe Acrobat Reader 5.0 Guide) Tj 470 0 Td (Page 3 of 3) Tj ET',
+      '0.45 0.45 0.45 rg BT /F1 9 Tf 48 44 Td (WinBox Reader Guide) Tj 470 0 Td (Page 3 of 3) Tj ET',
     ].join('\n'),
   ];
 
@@ -86,7 +86,7 @@ function buildWelcomePdfBytes() {
     '9 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
     '10 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n',
     '11 0 obj\n<< /Type /Outlines /First 12 0 R /Last 15 0 R /Count 4 >>\nendobj\n',
-    `12 0 obj\n<< /Title (${escapePdfText('Adobe Acrobat 5.0 Welcome')}) /Parent 11 0 R /Next 13 0 R /Dest [3 0 R /Fit] >>\nendobj\n`,
+    `12 0 obj\n<< /Title (${escapePdfText('WinBox 5.0 Welcome')}) /Parent 11 0 R /Next 13 0 R /Dest [3 0 R /Fit] >>\nendobj\n`,
     `13 0 obj\n<< /Title (${escapePdfText('New Feature Highlights')}) /Parent 11 0 R /Prev 12 0 R /Next 14 0 R /Dest [3 0 R /XYZ 0 690 0] >>\nendobj\n`,
     `14 0 obj\n<< /Title (${escapePdfText('Supported Local Formats')}) /Parent 11 0 R /Prev 13 0 R /Next 15 0 R /Dest [4 0 R /Fit] >>\nendobj\n`,
     `15 0 obj\n<< /Title (${escapePdfText('Remote PDF & Web Engine')}) /Parent 11 0 R /Prev 14 0 R /Dest [5 0 R /Fit] >>\nendobj\n`,
@@ -182,7 +182,7 @@ function normalizeUrlInput(raw) {
 // --- Tiny crisp Adobe 5.0 SVG icons for toolbars ---
 function AdobeBadge() {
   return (
-    <div className="acr-adobe-badge" title="Adobe Acrobat Reader 5.0">
+    <div className="acr-adobe-badge" title="WinBox Reader">
       <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
         <rect x="0" y="0" width="24" height="24" fill="#cc0000" />
         <path
@@ -467,7 +467,7 @@ export default function AcrobatReader({ win, props }) {
   }, [zoomMode, zoom, vpSize, pageDims, imgDims, docState?.kind]);
 
   const updateWindowTitle = useCallback((name) => {
-    os.setTitle(win.id, name ? `Adobe Acrobat - [${name}]` : 'Adobe Acrobat Reader 5.0', 'acrobat');
+    os.setTitle(win.id, name ? `WinBox Reader - [${name}]` : 'WinBox Reader', 'acrobat');
   }, [os, win.id]);
 
   const loadBlobDocument = useCallback(async (blob, filename, opts = {}) => {
@@ -701,7 +701,7 @@ export default function AcrobatReader({ win, props }) {
 
   const openWelcomePdf = useCallback(() => {
     const bytes = buildWelcomePdfBytes();
-    loadBlobDocument(new Blob([bytes], { type: 'application/pdf' }), 'Acrobat 5.0 Welcome.pdf', {
+    loadBlobDocument(new Blob([bytes], { type: 'application/pdf' }), 'WinBox 5.0 Welcome.pdf', {
       source: 'Built-in Guide',
       keepTab: true,
     });
@@ -792,7 +792,7 @@ export default function AcrobatReader({ win, props }) {
   };
 
   const openFromDriveC = async () => {
-    const n = await os.fileDialog({ mode: 'open', title: 'Open in Acrobat Reader 5.0 (Drive C:)' });
+    const n = await os.fileDialog({ mode: 'open', title: 'Open in WinBox Reader (Drive C:)' });
     if (n) await loadBlobDocument(fs.toBlob(n), n.name, { source: fs.pathOf(n.id) });
   };
 
@@ -846,7 +846,7 @@ export default function AcrobatReader({ win, props }) {
       }
       setFindHits(hits);
       if (!hits.length) {
-        os.msg({ icon: 'info', title: 'Find', text: `Acrobat has finished searching the document. "${findQuery}" was not found.` });
+        os.msg({ icon: 'info', title: 'Find', text: `WinBox Reader has finished searching the document. "${findQuery}" was not found.` });
         setFindIdx(-1);
         return;
       }
@@ -895,9 +895,9 @@ export default function AcrobatReader({ win, props }) {
   const showAbout = () => {
     os.msg({
       icon: 'info',
-      title: 'About Adobe Acrobat Reader 5.0',
+      title: 'About WinBox Reader',
       width: 400,
-      text: 'Adobe Acrobat Reader 5.0\nWindows 95 Smart Edition\n\n• Built-in PDF.js renderer with Bookmarks & Page Thumbnails\n• Supports local PDFs, HTML, ZIP web packages, RTF, TXT, and images\n• Supports remote .pdf web links & web pages via the built-in Browser Engine',
+      text: 'WinBox Reader\nWinBox Reader Retro Nostalgia\n\n• Built-in PDF.js renderer with Bookmarks & Page Thumbnails\n• Supports local PDFs, HTML, ZIP web packages, RTF, TXT, and images\n• Supports remote .pdf web links & web pages via the built-in Browser Engine',
     });
   };
 
@@ -1114,9 +1114,9 @@ export default function AcrobatReader({ win, props }) {
     {
       label: '&Help',
       items: [
-        { label: 'Acrobat 5.0 &Welcome Guide', onClick: openWelcomePdf },
+        { label: 'WinBox 5.0 &Welcome Guide', onClick: openWelcomePdf },
         { sep: true },
-        { label: '&About Adobe Acrobat Reader 5.0...', onClick: showAbout },
+        { label: '&About WinBox Reader...', onClick: showAbout },
       ],
     },
   ];
@@ -1164,15 +1164,15 @@ export default function AcrobatReader({ win, props }) {
         <span className="tb-div" />
         <button className="btn tool" onClick={() => setRotation((r) => (r + 270) % 360)} title="Rotate Counterclockwise">↺</button>
         <button className="btn tool" onClick={() => setRotation((r) => (r + 90) % 360)} title="Rotate Clockwise">↻</button>
-        <button className="btn tool" onClick={openInBrowserEngine} disabled={!docState} title="Open in Internet Browser">↗ Browser</button>
+        <button className="btn tool" onClick={openInBrowserEngine} disabled={!docState} title="Open in WinBox Explorer">↗ Browser</button>
       </div>
 
-      {/* Row 2 Toolbar: History, Adobe Badge, Zoom Controls, Fit Buttons, Page Nav, Tools */}
+      {/* Row 2 Toolbar: History, WinBox Badge, Zoom Controls, Fit Buttons, Page Nav, Tools */}
       <div className="toolbar acr-tb2">
         <button className="btn tool" disabled={history.i <= 0} onClick={goBack} title="Go to Previous View">◀</button>
         <button className="btn tool" disabled={history.i >= history.list.length - 1} onClick={goForward} title="Go to Next View">▶</button>
         <span className="tb-div" />
-        <button className="acr-badge-btn" onClick={showAbout} title="About Adobe Acrobat Reader 5.0">
+        <button className="acr-badge-btn" onClick={showAbout} title="About WinBox Reader">
           <AdobeBadge />
         </button>
         <span className="tb-div" />
@@ -1352,12 +1352,12 @@ export default function AcrobatReader({ win, props }) {
 
           {!loading && docState?.kind === 'error' && (
             <div className="acr-error-card raised">
-              <b>Adobe Acrobat Reader 5.0</b>
+              <b>WinBox Reader</b>
               <p>{docState.error}</p>
               <div className="btn-row">
                 <button className="btn default" onClick={openLocalFromPC}>Open Local File / PDF...</button>
                 {docState.url && (
-                  <button className="btn" onClick={openInBrowserEngine}>Open in Internet Browser</button>
+                  <button className="btn" onClick={openInBrowserEngine}>Open in WinBox Explorer</button>
                 )}
                 <button className="btn" onClick={openWelcomePdf}>Welcome Guide</button>
               </div>

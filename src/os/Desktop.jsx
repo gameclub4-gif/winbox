@@ -7,6 +7,7 @@ import { useSettings, setSettings, themeVars, BLISS, PATTERNS } from './settings
 import * as fs from './fs.js';
 import { newItem, deleteNodes, renameNode, showProps, importFiles } from './actions.js';
 import VirtualKeyboard from '../apps/VirtualKeyboard.jsx';
+import OfficeAssistant from '../apps/OfficeAssistant.jsx';
 
 const SmartTransferToastHost = lazy(() => import('./smartTransferUI.jsx').then((m) => ({ default: m.SmartTransferToastHost })));
 
@@ -18,9 +19,9 @@ function BootScreen({ ready, onDone }) {
   useEffect(() => { if (p >= 100 && ready) onDone(); }, [p, ready, onDone]);
   return (
     <div className="boot" onClick={() => ready && p > 30 && onDone()}>
-      <div className="boot-logo"><Icon name="flag" size={72} /><div><div className="boot-ms">Microsoft<sup>®</sup></div><div className="boot-win">Windows <b>95</b></div></div></div>
+      <div className="boot-logo"><Icon name="flag" size={72} /><div><div className="boot-ms">Microsoft<sup>®</sup></div><div className="boot-win">WinBox <b>95</b></div></div></div>
       <div className="boot-bar"><div style={{ width: p + '%' }} /></div>
-      <div className="boot-msg">Starting Windows 95...</div>
+      <div className="boot-msg">— Retro Nostalgia</div>
     </div>
   );
 }
@@ -105,6 +106,7 @@ export default function Desktop() {
   const [sel, setSel] = useState([]);
   const [drag, setDrag] = useState(null);
   const [kbOpen, setKbOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(true);
   const startRef = useRef();
   const wallStyle = useWallpaper(settings);
   const coarse = useMemo(() => window.matchMedia?.('(pointer: coarse)').matches, []);
@@ -122,20 +124,23 @@ export default function Desktop() {
     const b = [
       { id: 'mycomputer', label: 'My Computer', icon: 'computer', open: () => os.open('explorer', { folderId: null }), sys: true },
       { id: 'mydocs', label: 'My Documents', icon: 'documents', open: () => os.open('explorer', { folderId: 'docs' }), sys: true },
-      { id: 'browser', label: 'Internet Browser', icon: 'browser', open: () => os.open('browser'), sys: true },
+      { id: 'browser', label: 'WinBox Explorer', icon: 'browser', open: () => os.open('browser'), sys: true },
       { id: 'recycle', label: 'Recycle Bin', icon: trashCount ? 'recycleFull' : 'recycle', open: () => os.open('recycle'), sys: true },
       { id: 'dosgames', label: 'DOSBox & Retro', icon: 'dosgames', open: () => os.open('dosgames'), sys: true },
-      { id: 'paint', label: 'Paint', icon: 'paint', open: () => os.open('paint'), sys: true },
-      { id: 'notepad', label: 'Notepad', icon: 'notepad', open: () => os.open('notepad'), sys: true },
-      { id: 'wordpad', label: 'WordPad', icon: 'wordpad', open: () => os.open('wordpad'), sys: true },
-      { id: 'word95', label: 'Word 95', icon: 'word95', open: () => os.open('word95'), sys: true },
-      { id: 'acrobat', label: 'Acrobat Reader 5.0', icon: 'acrobat', open: () => os.open('acrobat'), sys: true },
+      { id: 'paint', label: 'WinBox Paint', icon: 'paint', open: () => os.open('paint'), sys: true },
+      { id: 'notepad', label: 'WinBox Notes', icon: 'notepad', open: () => os.open('notepad'), sys: true },
+      { id: 'wordpad', label: 'WinBox Pad', icon: 'wordpad', open: () => os.open('wordpad'), sys: true },
+      { id: 'word95', label: 'WinBox Word', icon: 'word95', open: () => os.open('word95'), sys: true },
+      { id: 'acrobat', label: 'WinBox Reader', icon: 'acrobat', open: () => os.open('acrobat'), sys: true },
+      { id: 'winzip', label: 'WinBox ZIP', icon: 'winzip', open: () => os.open('winzip'), sys: true },
       { id: 'calc', label: 'Calculator', icon: 'calc', open: () => os.open('calc'), sys: true },
-      { id: 'media', label: 'Media Player', icon: 'media', open: () => os.open('media'), sys: true },
-      { id: 'dos', label: 'MS-DOS Prompt', icon: 'dos', open: () => os.open('dos'), sys: true },
+      { id: 'media', label: 'WinBox Player', icon: 'media', open: () => os.open('media'), sys: true },
+      { id: 'sndrec', label: 'Sound Recorder', icon: 'sound', open: () => os.open('sndrec'), sys: true },
+      { id: 'magnify', label: 'Magnifier', icon: 'magnifier', open: () => os.open('magnify'), sys: true },
+      { id: 'dos', label: 'Retro Prompt', icon: 'dos', open: () => os.open('dos'), sys: true },
       { id: 'control', label: 'Control Panel', icon: 'control', open: () => os.open('control'), sys: true },
-      { id: 'solitaire', label: 'Solitaire', icon: 'solitaire', open: () => os.open('solitaire'), sys: true },
-      { id: 'minesweeper', label: 'Minesweeper', icon: 'minesweeper', open: () => os.open('minesweeper'), sys: true },
+      { id: 'solitaire', label: 'Retro Solitaire', icon: 'solitaire', open: () => os.open('solitaire'), sys: true },
+      { id: 'minesweeper', label: 'Retro Mines', icon: 'minesweeper', open: () => os.open('minesweeper'), sys: true },
       { id: 'keyboard', label: 'Virtual Keyboard', icon: 'keyboard', open: () => setKbOpen(true), sys: true },
     ];
     const f = fs.children('desktop').map((n) => ({ id: 'n:' + n.id, label: n.name, icon: iconForFile(n), node: n, open: () => os.openNode(n) }));
@@ -181,7 +186,7 @@ export default function Desktop() {
       m.push({ sep: true }, { label: 'Cu&t', onClick: () => fs.copyToClip([n.id], true) }, { label: '&Copy', onClick: () => fs.copyToClip([n.id], false) }, { sep: true },
         { label: '&Delete', onClick: () => deleteNodes(os, [n.id]) }, { label: 'Rena&me', onClick: () => renameNode(os, n) });
     }
-    m.push({ sep: true }, { label: 'P&roperties', onClick: () => (n ? showProps(os, n) : it.id === 'mycomputer' ? os.open('control', { applet: 'system' }) : os.msg({ icon: 'info', title: it.label + ' Properties', text: `${it.label}\nThis is a built-in Windows 95 shortcut.` })) });
+    m.push({ sep: true }, { label: 'P&roperties', onClick: () => (n ? showProps(os, n) : it.id === 'mycomputer' ? os.open('control', { applet: 'system' }) : os.msg({ icon: 'info', title: it.label + ' Properties', text: `${it.label}\nThis is a built-in WinBox 95 shortcut.` })) });
     os.showMenu(e.clientX, e.clientY, m);
   };
   const deskMenu = (e) => {
@@ -221,16 +226,18 @@ export default function Desktop() {
   const app = (id, label, icon) => ({ label, icon, onClick: go(() => os.open(id)) });
   const startItems = [
     { label: '&Programs', icon: 'programs', sub: [
-      { label: 'Accessories', icon: 'folder', sub: [app('acrobat', 'Acrobat Reader 5.0', 'acrobat'), app('notepad', 'Notepad', 'notepad'), app('wordpad', 'WordPad', 'wordpad'), app('word95', 'Word 95', 'word95'), app('paint', 'Paint', 'paint'), app('calc', 'Calculator', 'calc'), app('media', 'Media Player', 'media'), app('sndrec', 'Sound Recorder', 'sound'), app('inspector', 'Disk & ZIP Inspector', 'zip'), app('dos', 'MS-DOS Prompt', 'dos')] },
-      { label: 'System Tools', icon: 'folder', sub: [app('drives', 'Virtual Drive Manager', 'drive'), app('sysmon', 'Resource Monitor', 'system'), app('inspector', 'Disk & ZIP Inspector', 'zip'), app('recycle', 'Cache & Recycle Bin', 'recycle')] },
-      { label: 'Games', icon: 'folder', sub: [app('solitaire', 'Solitaire', 'solitaire'), app('minesweeper', 'Minesweeper', 'minesweeper'), app('freecell', 'FreeCell', 'freecell'), app('hearts', 'Hearts', 'hearts'), app('tetris', 'Tetris', 'tetris'), app('snake', 'Snake', 'snake'), { sep: true }, app('dosgames', 'DOSBox & Retro Computers', 'dosgames')] },
+      { label: 'Accessories', icon: 'folder', sub: [app('acrobat', 'WinBox Reader', 'acrobat'), app('winzip', 'WinBox ZIP', 'winzip'), app('notepad', 'WinBox Notes', 'notepad'), app('wordpad', 'WinBox Pad', 'wordpad'), app('word95', 'WinBox Word', 'word95'), app('paint', 'WinBox Paint', 'paint'), app('calc', 'Calculator', 'calc'), app('media', 'WinBox Player', 'media'), app('sndrec', 'Sound Recorder', 'sound'), app('magnify', 'Magnifier', 'magnifier'), app('inspector', 'Disk & ZIP Inspector', 'zip'), app('dos', 'Retro Prompt', 'dos')] },
+      { label: 'System Tools', icon: 'folder', sub: [app('winzip', 'WinBox ZIP', 'winzip'), app('drives', 'Virtual Drive Manager', 'drive'), app('sysmon', 'Resource Monitor', 'system'), app('inspector', 'Disk & ZIP Inspector', 'zip'), app('recycle', 'Cache & Recycle Bin', 'recycle')] },
+      { label: 'Games', icon: 'folder', sub: [app('solitaire', 'Retro Solitaire', 'solitaire'), app('minesweeper', 'Retro Mines', 'minesweeper'), app('freecell', 'FreeCell', 'freecell'), app('hearts', 'Hearts', 'hearts'), app('tetris', 'Tetris', 'tetris'), app('snake', 'Snake', 'snake'), { sep: true }, app('dosgames', 'DOSBox & Retro Computers', 'dosgames')] },
       { sep: true },
-      app('acrobat', 'Acrobat Reader 5.0', 'acrobat'), app('dosgames', 'DOSBox & Retro Computers', 'dosgames'), app('drives', 'Virtual Drive Manager', 'drive'), app('inspector', 'Disk & ZIP Inspector', 'zip'), app('browser', 'Internet Browser', 'browser'), app('dos', 'MS-DOS Prompt', 'dos'), app('explorer', 'Windows Explorer', 'explorer'),
+      app('winzip', 'WinBox ZIP', 'winzip'), app('acrobat', 'WinBox Reader', 'acrobat'), app('dosgames', 'DOSBox & Retro Computers', 'dosgames'), app('drives', 'Virtual Drive Manager', 'drive'), app('inspector', 'Disk & ZIP Inspector', 'zip'), app('browser', 'WinBox Explorer', 'browser'), app('dos', 'Retro Prompt', 'dos'), app('explorer', 'Windows Explorer', 'explorer'),
     ] },
     { label: '&Documents', icon: 'documents', sub: [{ label: 'My Documents', icon: 'folder', onClick: go(() => os.open('explorer', { folderId: 'docs' })) }, { sep: true }, ...(docs.length ? docs.map((n) => ({ label: n.name, icon: iconForFile(n), onClick: go(() => os.openNode(n)) })) : [{ label: '(Empty)', disabled: true }])] },
     { label: '&Settings', icon: 'settings', sub: [app('control', 'Control Panel', 'control'), { label: 'Display...', icon: 'display', onClick: go(() => os.open('control', { applet: 'display' })) }, { label: 'Sounds...', icon: 'sound', onClick: go(() => os.open('control', { applet: 'sounds' })) }, { label: 'Date/Time...', icon: 'clock', onClick: go(() => os.open('control', { applet: 'datetime' })) }] },
     { label: '&Find', icon: 'find', sub: [{ label: '&Files or Folders...', icon: 'find', onClick: go(() => os.open('explorer', { find: true })) }] },
     { label: '&Help', icon: 'help', onClick: go(() => os.open('help')) },
+    { label: '&Terms & Privacy Policy...', icon: 'help', onClick: go(() => os.open('help', { topic: 'terms' })) },
+    { label: 'Office &Assistant', icon: 'assistant', onClick: go(() => setAssistantOpen((v) => !v)) },
     { label: '&Run...', icon: 'run', onClick: go(() => os.dialog((done) => <RunDialog done={done} os={os} />)) },
     { sep: true },
     { label: 'S&hut Down...', icon: 'shutdown', onClick: go(() => os.dialog((done) => <ShutdownDialog done={done} os={os} />)) },
@@ -268,8 +275,8 @@ export default function Desktop() {
         <div className="tb-sep" />
         <div className="quick-launch">
           <button className="ql-btn" title="Show Desktop" onClick={os.minimizeAll}><Icon name="display" size={16} /></button>
-          <button className="ql-btn" title="Internet Browser" onClick={() => os.open('browser')}><Icon name="browser" size={16} /></button>
-          <button className="ql-btn" title="Adobe Acrobat Reader 5.0" onClick={() => os.open('acrobat')}><Icon name="acrobat" size={16} /></button>
+          <button className="ql-btn" title="WinBox Explorer" onClick={() => os.open('browser')}><Icon name="browser" size={16} /></button>
+          <button className="ql-btn" title="WinBox Reader" onClick={() => os.open('acrobat')}><Icon name="acrobat" size={16} /></button>
           <button
             className={'ql-btn ' + (kbOpen ? 'pressed' : '')}
             title="Virtual Keyboard (EN / ΕΛ)"
@@ -277,6 +284,14 @@ export default function Desktop() {
             onClick={() => setKbOpen((v) => !v)}
           >
             <Icon name="keyboard" size={16} />
+          </button>
+          <button
+            className={'ql-btn ' + (assistantOpen ? 'pressed' : '')}
+            title="WinBox Office Assistant (Tips, WinBox Help & Live Jokes)"
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => setAssistantOpen((v) => !v)}
+          >
+            <Icon name="assistant" size={16} />
           </button>
         </div>
         <div className="tb-sep" />
@@ -310,6 +325,7 @@ export default function Desktop() {
         return <div key={d.id}>{d.opts.render(done)}</div>;
       })}
       {kbOpen && <VirtualKeyboard vp={st.vp} onClose={() => setKbOpen(false)} />}
+      <OfficeAssistant open={assistantOpen} onClose={() => setAssistantOpen(false)} />
     </div>
   );
 }

@@ -135,6 +135,7 @@ export function OSProvider({ children }) {
       else if (e === 'docx' || e === 'doc' || e === 'odt' || e === 'fodt') a.open('word95', { fileId: n.id });
       else if (IMG_EXT.includes(e)) a.open('paint', { fileId: n.id });
       else if (MEDIA_EXT.includes(e)) a.open('media', { fileId: n.id });
+      else if (['gz', 'gzip', 'tgz', 'tar', 'zz'].includes(e)) a.open('winzip', { fileId: n.id });
       else if (RETRO_EXT.includes(e)) a.open('dosgames', { fileId: n.id });
       else if (e === 'pdf') a.open('acrobat', { fsNodeId: n.id });
       else if (e === 'html' || e === 'htm' || e === 'xhtml' || e === 'svg') a.open('browser', { fsNodeId: n.id });

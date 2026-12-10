@@ -170,7 +170,7 @@ export default function DriveManager({ win }) {
             <div className="dm-head">
               <Icon name="drive" size={28} />
               <div className="dm-info">
-                <b>Windows 95 Local Disk (IndexedDB)</b>
+                <b>WinBox 95 Local Disk (IndexedDB)</b>
                 <span className="dm-meta" style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtSize(cUsed)} stored · C:\BIOS, C:\Saves, C:\DOS Games</span>
               </div>
             </div>

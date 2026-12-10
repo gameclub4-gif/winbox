@@ -56,7 +56,7 @@ function wavBlob(notes) {
 
 const APP_EXES = {
   'notepad.exe': 'notepad', 'wordpad.exe': 'wordpad', 'write.exe': 'wordpad', 'calc.exe': 'calc', 'mspaint.exe': 'paint', 'explorer.exe': 'explorer',
-  'control.exe': 'control', 'mplayer.exe': 'media', 'sndrec32.exe': 'sndrec', 'command.com': 'dos', 'winmine.exe': 'minesweeper',
+  'control.exe': 'control', 'mplayer.exe': 'media', 'sndrec32.exe': 'sndrec', 'magnify.exe': 'magnify', 'command.com': 'dos', 'winmine.exe': 'minesweeper',
   'sol.exe': 'solitaire', 'freecell.exe': 'freecell', 'mshearts.exe': 'hearts', 'tetris.exe': 'tetris',
   'snake.exe': 'snake', 'iexplore.exe': 'browser', 'dosgames.exe': 'dosgames', 'drives.exe': 'drives', 'sysmon.exe': 'sysmon', 'winhelp.exe': 'help',
 };

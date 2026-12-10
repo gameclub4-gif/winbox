@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useOS } from '../os/OS.jsx';
 import { MenuBar, StatusBar, Dialog } from '../os/widgets.jsx';
 import * as fs from '../os/fs.js';
@@ -57,7 +57,23 @@ const ToolIcon = ({ id }) => (
   </svg>
 );
 
-const ZOOM_VALS = [0.5, 1, 2, 3, 4];
+const ZOOM_VALS = [0.5, 1, 2, 3, 4, 6, 8];
+const PAINT_FONTS = [
+  'Arial',
+  'Times New Roman',
+  'Courier New',
+  'Tahoma',
+  'Verdana',
+  'Georgia',
+  'Comic Sans MS',
+  'Impact',
+  'Trebuchet MS',
+  'MS Sans Serif',
+];
+const PAINT_FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72];
+const MAX_UNDO_STEPS = 30;
+const MIN_UNDO_STEPS = 4;
+const MAX_UNDO_BYTES = 96 * 1024 * 1024;
 
 const PAINT_FORMATS = [
   { ext: 'png', label: 'PNG (*.png)' },
@@ -82,6 +98,17 @@ const IMG_TYPES = [
 
 const hexToRgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const rgbToHex = (r, g, b) => '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
+
+const HANDLE_CURSORS = {
+  nw: 'nwse-resize',
+  se: 'nwse-resize',
+  ne: 'nesw-resize',
+  sw: 'nesw-resize',
+  n: 'ns-resize',
+  s: 'ns-resize',
+  w: 'ew-resize',
+  e: 'ew-resize',
+};
 
 function rrPath(c, x, y, w, h, r) {
   r = Math.min(r, w / 2, h / 2);
@@ -194,6 +221,10 @@ export default function Paint({ win, props, active }) {
   const cv = useRef();
   const selView = useRef();
   const wrap = useRef();
+  const coordRef = useRef();
+  const textAreaRef = useRef();
+  const bgPickerRef = useRef();
+  const baseCvRef = useRef(null);
 
   const [tool, setTool] = useState('pencil');
   const prevTool = useRef('pencil');
@@ -201,18 +232,27 @@ export default function Paint({ win, props, active }) {
   const [bg, setBg] = useState('#ffffff');
   const [size, setSize] = useState(2);
   const [fillMode, setFillMode] = useState(0);
+  const [fontFamily, setFontFamily] = useState('Arial');
   const [fontSize, setFontSize] = useState(18);
+  const [textBold, setTextBold] = useState(false);
+  const [textItalic, setTextItalic] = useState(false);
+  const [textUnderline, setTextUnderline] = useState(false);
+  const [showFontsBar, setShowFontsBar] = useState(true);
+  const [fontsBarPos, setFontsBarPos] = useState({ left: 82, top: 34 });
   const [zoom, setZoom] = useState(1);
+  const [showGrid, setShowGrid] = useState(false);
   const [transparentSel, setTransparentSel] = useState(false);
   const [dim, setDim] = useState({ w: 640, h: 480 });
+  const [cvPreview, setCvPreview] = useState(null);
   const [fileId, setFileId] = useState(props.fileId || null);
   const [localFile, setLocalFile] = useState(null);
   const [lastQuality, setLastQuality] = useState(90);
   const [dirty, setDirty] = useState(false);
-  const [pos, setPos] = useState(null);
+  const [, setHistVer] = useState(0);
   const [sel, setSel] = useState(null);
   const [marquee, setMarquee] = useState(null);
   const [lassoPts, setLassoPts] = useState(null);
+  const [textBox, setTextBox] = useState(null);
   const [curveHint, setCurveHint] = useState('');
 
   const undo = useRef([]);
@@ -221,13 +261,33 @@ export default function Paint({ win, props, active }) {
   const preferInternalClip = useRef(false);
   const S = useRef({ curveStep: 0, polyPts: [] });
   const live = useRef({});
-  live.current = { tool, fg, bg, size, fillMode, fontSize, zoom, fileId, localFile, dirty, sel, transparentSel, lastQuality };
+  live.current = { tool, fg, bg, size, fillMode, fontFamily, fontSize, textBold, textItalic, textUnderline, zoom, fileId, localFile, dirty, sel, transparentSel, lastQuality, textBox };
 
   const ctx = () => cv.current.getContext('2d', { willReadFrequently: true });
+
+  const ensureBaseCanvas = useCallback(() => {
+    const src = cv.current;
+    if (!baseCvRef.current) baseCvRef.current = document.createElement('canvas');
+    const b = baseCvRef.current;
+    if (b.width !== src.width || b.height !== src.height) {
+      b.width = src.width;
+      b.height = src.height;
+    }
+    b.getContext('2d').drawImage(src, 0, 0);
+    return b;
+  }, []);
+
+  const restoreBaseCanvas = useCallback(() => {
+    const b = baseCvRef.current;
+    if (!b || !cv.current) return;
+    ctx().drawImage(b, 0, 0);
+  }, []);
+
   const snap = () => {
     const c = cv.current;
     return { w: c.width, h: c.height, img: ctx().getImageData(0, 0, c.width, c.height) };
   };
+
   const restore = (s) => {
     const c = cv.current;
     c.width = s.w;
@@ -235,12 +295,23 @@ export default function Paint({ win, props, active }) {
     ctx().putImageData(s.img, 0, 0);
     setDim({ w: s.w, h: s.h });
   };
+
+  const trimHistoryBudget = (arr) => {
+    let total = 0;
+    for (let i = 0; i < arr.length; i++) total += arr[i].w * arr[i].h * 4;
+    while (arr.length > MAX_UNDO_STEPS || (total > MAX_UNDO_BYTES && arr.length > MIN_UNDO_STEPS)) {
+      const drop = arr.shift();
+      total -= drop.w * drop.h * 4;
+    }
+  };
+
   const pushUndo = useCallback(() => {
     undo.current.push(snap());
-    if (undo.current.length > 30) undo.current.shift();
+    trimHistoryBudget(undo.current);
     redo.current = [];
     setDirty(true);
-  }, []);
+    setHistVer((v) => v + 1);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const eraseSelCutout = useCallback((targetSel, bgColor) => {
     if (!targetSel) return;
@@ -295,52 +366,148 @@ export default function Paint({ win, props, active }) {
     live.current.sel = null;
   }, [pushUndo]);
 
-  const cancelPendingMultiStep = useCallback(() => {
+  const commitTextBox = useCallback((overrideBox) => {
+    const tb = overrideBox ?? live.current.textBox;
+    if (!tb) return;
+    const el = textAreaRef.current;
+    const raw = el ? el.value : tb.text;
+    const z = Math.max(0.5, live.current.zoom);
+    const boxW = el ? Math.max(24, Math.round(el.offsetWidth / z)) : tb.w;
+    setTextBox(null);
+    live.current.textBox = null;
+    if (!raw || !raw.trim()) return;
+    pushUndo();
+    const g = ctx();
+    const { fontFamily: ff, fontSize: rawFs, textBold: b, textItalic: it, textUnderline: u } = live.current;
+    const fsPx = Math.max(6, Math.min(160, Number(rawFs) || 18));
+    const lh = fsPx * 1.2;
+    const maxLineW = Math.max(16, boxW - 6);
+    g.font = `${it ? 'italic ' : ''}${b ? 'bold ' : ''}${fsPx}px "${ff}", Arial, sans-serif`;
+    g.textBaseline = 'top';
+
+    const lines = [];
+    for (const para of raw.split('\n')) {
+      if (!para) { lines.push(''); continue; }
+      let cur = '';
+      for (const part of para.split(/(\s+)/)) {
+        const cand = cur + part;
+        if (!cur || g.measureText(cand).width <= maxLineW) {
+          cur = cand;
+        } else {
+          lines.push(cur.replace(/\s+$/, ''));
+          cur = part.trimStart();
+        }
+      }
+      lines.push(cur);
+    }
+
+    const padX = 2;
+    const padY = 2;
+    if (!live.current.transparentSel) {
+      const bgW = Math.max(...lines.map((ln) => g.measureText(ln).width), 4);
+      g.fillStyle = live.current.bg;
+      g.fillRect(tb.x + padX, tb.y + padY, Math.ceil(bgW + 2), Math.ceil(lines.length * lh));
+    }
+    g.fillStyle = live.current.fg;
+    const ulThick = Math.max(1, Math.round(fsPx / 14));
+    lines.forEach((ln, i) => {
+      const ly = tb.y + padY + i * lh + fsPx * 0.08;
+      g.fillText(ln, tb.x + padX, ly);
+      if (u && ln.length) {
+        const w = g.measureText(ln).width;
+        g.fillRect(tb.x + padX, Math.round(ly + fsPx * 0.96), Math.ceil(w), ulThick);
+      }
+    });
+  }, [pushUndo]);
+
+  const cancelPendingMultiStep = useCallback((revertUnfinished = false) => {
     const s = S.current;
+    let reverted = false;
     if (s.curveStep > 0) {
+      if (revertUnfinished) {
+        restoreBaseCanvas();
+        if (s.curveUndoPushed) {
+          undo.current.pop();
+          reverted = true;
+        }
+      }
       s.curveStep = 0;
-      s.curveBase = null;
+      s.draggingCurve = false;
+      s.curveUndoPushed = false;
       setCurveHint('');
     }
     if (s.polyPts?.length) {
+      if (revertUnfinished) {
+        restoreBaseCanvas();
+        if (s.polyUndoPushed) {
+          undo.current.pop();
+          reverted = true;
+        }
+      }
       s.polyPts = [];
-      s.polyBase = null;
+      s.polyDrag = false;
+      s.polyUndoPushed = false;
       setCurveHint('');
     }
-  }, []);
+    if (reverted) {
+      if (s.prevDirty === false) setDirty(false);
+      setHistVer((v) => v + 1);
+    }
+  }, [restoreBaseCanvas]);
 
-  // Render floating selection canvas preview
+  // Cached transparent-keyed selection canvas (only recomputed if bitmap, transparency mode, or bg changes — NOT during move/resize!)
+  const renderSelCanvas = useMemo(
+    () => (sel ? buildRenderableSelCanvas(sel, transparentSel, bg) : null),
+    [sel?.canvas, transparentSel, bg], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
   useEffect(() => {
     if (!sel || !selView.current) return;
     const sc = selView.current;
     sc.width = sel.w;
     sc.height = sel.h;
-    const drawable = buildRenderableSelCanvas(sel, transparentSel, bg);
     const g = sc.getContext('2d');
+    g.imageSmoothingEnabled = false;
     g.clearRect(0, 0, sel.w, sel.h);
-    if (drawable) g.drawImage(drawable, 0, 0);
-  }, [sel, transparentSel, bg]);
+    if (renderSelCanvas) g.drawImage(renderSelCanvas, 0, 0, sel.w, sel.h);
+  }, [renderSelCanvas, sel?.w, sel?.h]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const doUndo = () => {
-    cancelPendingMultiStep();
+    if (live.current.textBox) {
+      setTextBox(null);
+      live.current.textBox = null;
+      return;
+    }
+    if (S.current.curveStep > 0 || S.current.polyPts?.length) {
+      cancelPendingMultiStep(true);
+      return;
+    }
     if (live.current.sel?.fromPaste) {
       setSel(null);
       live.current.sel = null;
+      setHistVer((v) => v + 1);
       return;
     }
     setSel(null);
     live.current.sel = null;
     if (!undo.current.length) return;
     redo.current.push(snap());
+    trimHistoryBudget(redo.current);
     restore(undo.current.pop());
+    setHistVer((v) => v + 1);
   };
+
   const doRedo = () => {
-    cancelPendingMultiStep();
+    commitTextBox();
+    cancelPendingMultiStep(true);
     setSel(null);
     live.current.sel = null;
     if (!redo.current.length) return;
     undo.current.push(snap());
+    trimHistoryBudget(undo.current);
     restore(redo.current.pop());
+    setDirty(true);
+    setHistVer((v) => v + 1);
   };
 
   const resizeCanvas = (w, h) => {
@@ -371,20 +538,32 @@ export default function Paint({ win, props, active }) {
     }
   };
 
+  const drawOpaqueImageToCanvas = (bmp, w, h) => {
+    const c = cv.current;
+    c.width = w;
+    c.height = h;
+    const g = ctx();
+    // Composite over white so Flood Fill, Color Picker, and Invert work properly on PNGs with alpha
+    g.fillStyle = '#ffffff';
+    g.fillRect(0, 0, w, h);
+    g.drawImage(bmp, 0, 0, w, h);
+    bmp.close?.();
+  };
+
   const loadBlob = async (blob) => {
     const bmp = await decodeBlobToDrawable(blob);
     const w = bmp.naturalWidth || bmp.width || 1;
     const h = bmp.naturalHeight || bmp.height || 1;
-    const c = cv.current;
-    c.width = w;
-    c.height = h;
-    ctx().drawImage(bmp, 0, 0, w, h);
+    drawOpaqueImageToCanvas(bmp, w, h);
     setDim({ w, h });
     setSel(null);
     live.current.sel = null;
+    setTextBox(null);
+    live.current.textBox = null;
     undo.current = [];
     redo.current = [];
     setDirty(false);
+    setHistVer((v) => v + 1);
   };
 
   useEffect(() => {
@@ -400,8 +579,11 @@ export default function Paint({ win, props, active }) {
       });
     } else if (props.fileId) {
       const n = fs.get(props.fileId);
-      if (n) loadBlob(fs.toBlob(n)).catch(() => os.msg({ icon: 'error', title: 'Paint', text: 'Paint cannot read this file. It may not be a valid image.' }));
+      if (n) loadBlob(fs.toBlob(n)).catch(() => os.msg({ icon: 'error', title: 'WinBox Paint', text: 'WinBox Paint cannot read this file. It may not be a valid image.' }));
     }
+    return () => {
+      clearInterval(S.current.timer);
+    };
   }, []); // eslint-disable-line
 
   useEffect(() => {
@@ -410,7 +592,7 @@ export default function Paint({ win, props, active }) {
 
   useEffect(() => {
     const label = fileId ? fs.get(fileId)?.name : localFile ? localFile.name : 'untitled';
-    os.setTitle(win.id, `${label || 'untitled'}${dirty ? '*' : ''} - Paint`);
+    os.setTitle(win.id, `${label || 'untitled'}${dirty ? '*' : ''} - WinBox Paint`);
   }, [fileId, localFile, dirty, win.id, os]);
 
   const encodeCurrent = async (ext = 'png', qualityPct = 90) => {
@@ -419,6 +601,7 @@ export default function Paint({ win, props, active }) {
   };
 
   const saveWithDialog = async () => {
+    commitTextBox();
     commitSel();
     const id = live.current.fileId;
     const suggested = (id && fs.get(id) ? fs.get(id).name : live.current.localFile?.name) || 'untitled.png';
@@ -453,12 +636,13 @@ export default function Paint({ win, props, active }) {
       live.current.dirty = false;
       return true;
     } catch (e) {
-      os.msg({ icon: 'error', title: 'Paint', text: 'Could not save image: ' + e.message });
+      os.msg({ icon: 'error', title: 'WinBox Paint', text: 'Could not save image: ' + e.message });
       return false;
     }
   };
 
   const saveToLocalPC = async (forceDialog = false) => {
+    commitTextBox();
     commitSel();
     if (forceDialog) return saveWithDialog();
     const curLocal = live.current.localFile;
@@ -482,12 +666,13 @@ export default function Paint({ win, props, active }) {
       live.current.localFile = nextLocal;
       return true;
     } catch (e) {
-      os.msg({ icon: 'error', title: 'Paint', text: 'Could not save to computer: ' + e.message });
+      os.msg({ icon: 'error', title: 'WinBox Paint', text: 'Could not save to computer: ' + e.message });
       return false;
     }
   };
 
   const save = async (as = false) => {
+    commitTextBox();
     commitSel();
     if (as) return saveWithDialog();
     const id = live.current.fileId;
@@ -501,7 +686,7 @@ export default function Paint({ win, props, active }) {
         live.current.dirty = false;
         return true;
       } catch (e) {
-        os.msg({ icon: 'error', title: 'Paint', text: e.message });
+        os.msg({ icon: 'error', title: 'WinBox Paint', text: e.message });
         return false;
       }
     }
@@ -510,10 +695,11 @@ export default function Paint({ win, props, active }) {
   };
 
   const confirmDiscard = async () => {
+    commitTextBox();
     commitSel();
     if (!live.current.dirty) return true;
     const nm = live.current.fileId ? fs.get(live.current.fileId)?.name : live.current.localFile?.name || 'untitled';
-    const r = await os.msg({ title: 'Paint', icon: 'question', text: `Save changes to ${nm}?`, buttons: ['Yes', 'No', 'Cancel'] });
+    const r = await os.msg({ title: 'WinBox Paint', icon: 'question', text: `Save changes to ${nm}?`, buttons: ['Yes', 'No', 'Cancel'] });
     if (r === 'Cancel') return false;
     return r === 'Yes' ? save(false) : true;
   };
@@ -521,7 +707,7 @@ export default function Paint({ win, props, active }) {
 
   const newImg = async () => {
     if (!(await confirmDiscard())) return;
-    cancelPendingMultiStep();
+    cancelPendingMultiStep(false);
     const c = cv.current;
     c.width = 640;
     c.height = 480;
@@ -529,11 +715,15 @@ export default function Paint({ win, props, active }) {
     ctx().fillRect(0, 0, 640, 480);
     setDim({ w: 640, h: 480 });
     setSel(null);
+    live.current.sel = null;
+    setTextBox(null);
+    live.current.textBox = null;
     setFileId(null);
     setLocalFile(null);
     setDirty(false);
     undo.current = [];
     redo.current = [];
+    setHistVer((v) => v + 1);
   };
 
   const openImg = async () => {
@@ -545,7 +735,7 @@ export default function Paint({ win, props, active }) {
         setFileId(n.id);
         setLocalFile(null);
       } catch {
-        os.msg({ icon: 'error', title: 'Paint', text: 'Paint cannot read this file.' });
+        os.msg({ icon: 'error', title: 'WinBox Paint', text: 'WinBox Paint cannot read this file.' });
       }
     }
   };
@@ -557,13 +747,13 @@ export default function Paint({ win, props, active }) {
       setFileId(null);
       setLocalFile({ name: picked.name, handle: picked.handle || null });
     } catch {
-      os.msg({ icon: 'error', title: 'Paint', text: `"${picked.name}" could not be loaded as an image.` });
+      os.msg({ icon: 'error', title: 'WinBox Paint', text: `"${picked.name}" could not be loaded as an image.` });
     }
   };
 
   const openFromPC = async () => {
     if (!(await confirmDiscard())) return;
-    const picked = await pickLocalFiles({ accept: 'image/*,.png,.jpg,.jpeg,.gif,.bmp,.webp', types: IMG_TYPES });
+    const picked = await pickLocalFiles({ accept: 'image/*,.png,.jpg,.jpeg,.gif,.bmp,.webp,.svg', types: IMG_TYPES });
     await loadLocalPicked(picked);
   };
 
@@ -576,6 +766,7 @@ export default function Paint({ win, props, active }) {
   };
 
   const setWallpaper = async () => {
+    commitTextBox();
     commitSel();
     try {
       const { blob } = await encodeCurrent('png', 100);
@@ -588,6 +779,8 @@ export default function Paint({ win, props, active }) {
   };
 
   const transform = (kind) => {
+    commitTextBox();
+    cancelPendingMultiStep(false);
     commitSel();
     pushUndo();
     const c = cv.current;
@@ -607,6 +800,8 @@ export default function Paint({ win, props, active }) {
   };
 
   const invert = () => {
+    commitTextBox();
+    cancelPendingMultiStep(false);
     commitSel();
     pushUndo();
     const g = ctx(), c = cv.current, im = g.getImageData(0, 0, c.width, c.height), d = im.data;
@@ -615,16 +810,20 @@ export default function Paint({ win, props, active }) {
   };
 
   const attrs = async () => {
+    commitTextBox();
+    cancelPendingMultiStep(false);
     commitSel();
     const v = await os.prompt({ title: 'Attributes', label: 'Image size (width x height in pixels):', value: `${cv.current.width}x${cv.current.height}` });
     if (!v) return;
     const m = v.match(/(\d+)\s*[x×,]\s*(\d+)/i);
-    if (!m || +m[1] < 1 || +m[2] < 1 || +m[1] > 4000 || +m[2] > 4000) return os.msg({ icon: 'error', title: 'Paint', text: 'Enter a size like 800x600 (maximum 4000x4000).' });
+    if (!m || +m[1] < 1 || +m[2] < 1 || +m[1] > 4000 || +m[2] > 4000) return os.msg({ icon: 'error', title: 'WinBox Paint', text: 'Enter a size like 800x600 (maximum 4000x4000).' });
     pushUndo();
     resizeCanvas(+m[1], +m[2]);
   };
 
   const clearImg = () => {
+    commitTextBox();
+    cancelPendingMultiStep(false);
     setSel(null);
     live.current.sel = null;
     pushUndo();
@@ -634,6 +833,8 @@ export default function Paint({ win, props, active }) {
   };
 
   const cropToSelection = () => {
+    commitTextBox();
+    cancelPendingMultiStep(false);
     const curSel = live.current.sel;
     if (!curSel) return;
     pushUndo();
@@ -646,13 +847,15 @@ export default function Paint({ win, props, active }) {
     const g = ctx();
     g.fillStyle = live.current.bg;
     g.fillRect(0, 0, nw, nh);
-    if (drawable) g.drawImage(drawable, 0, 0);
+    if (drawable) g.drawImage(drawable, 0, 0, nw, nh);
     setDim({ w: nw, h: nh });
     setSel(null);
     live.current.sel = null;
   };
 
   const openStretchSkew = async () => {
+    commitTextBox();
+    cancelPendingMultiStep(false);
     const res = await os.dialog((done) => <StretchSkewDialog hasSelection={!!live.current.sel} onDone={done} />);
     if (!res) return;
     const { stretchAndSkewCanvas } = await import('../utils/imageCodecs.js');
@@ -676,6 +879,7 @@ export default function Paint({ win, props, active }) {
 
   // --- Clipboard & Selection Actions ---
   const copyImg = async () => {
+    commitTextBox();
     const curSel = live.current.sel;
     const srcCanvas = curSel
       ? buildRenderableSelCanvas(curSel, live.current.transparentSel, live.current.bg)
@@ -713,6 +917,7 @@ export default function Paint({ win, props, active }) {
   }, [eraseSelCutout, pushUndo]);
 
   const cutImg = async () => {
+    commitTextBox();
     if (!live.current.sel) {
       await copyImg();
       clearImg();
@@ -723,6 +928,8 @@ export default function Paint({ win, props, active }) {
   };
 
   const pasteBitmapAsSelection = (srcDrawable, w, h) => {
+    commitTextBox();
+    cancelPendingMultiStep(false);
     commitSel();
     setTool('select');
     if (w > cv.current.width || h > cv.current.height) {
@@ -733,6 +940,7 @@ export default function Paint({ win, props, active }) {
     c.width = w;
     c.height = h;
     c.getContext('2d').drawImage(srcDrawable, 0, 0);
+    srcDrawable.close?.();
     const next = { x: 0, y: 0, w, h, canvas: c, mask: null, lifted: true, fromPaste: true };
     setSel(next);
     live.current.sel = next;
@@ -758,10 +966,12 @@ export default function Paint({ win, props, active }) {
       pasteBitmapAsSelection(internalClip.current.canvas, internalClip.current.w, internalClip.current.h);
       return;
     }
-    os.msg({ icon: 'info', title: 'Paint', text: 'There is no image on the clipboard.' });
+    os.msg({ icon: 'info', title: 'WinBox Paint', text: 'There is no image on the clipboard.' });
   };
 
   const selectAll = () => {
+    commitTextBox();
+    cancelPendingMultiStep(false);
     commitSel();
     setTool('select');
     const w = cv.current.width;
@@ -784,8 +994,36 @@ export default function Paint({ win, props, active }) {
     };
   };
 
+  const colorEraseStamp = (x, y, targetRgb, replaceRgb) => {
+    const c = cv.current;
+    const e = live.current.size * 3 + 2;
+    const x0 = Math.max(0, x - (e >> 1));
+    const y0 = Math.max(0, y - (e >> 1));
+    const x1 = Math.min(c.width, x - (e >> 1) + e);
+    const y1 = Math.min(c.height, y - (e >> 1) + e);
+    const rw = x1 - x0, rh = y1 - y0;
+    if (rw <= 0 || rh <= 0) return;
+    const g = ctx();
+    const im = g.getImageData(x0, y0, rw, rh);
+    const d = im.data;
+    const [tr, tg, tb] = targetRgb;
+    const [rr, rg, rb] = replaceRgb;
+    let changed = false;
+    for (let i = 0; i < d.length; i += 4) {
+      if (Math.abs(d[i] - tr) <= 2 && Math.abs(d[i + 1] - tg) <= 2 && Math.abs(d[i + 2] - tb) <= 2) {
+        d[i] = rr; d[i + 1] = rg; d[i + 2] = rb; d[i + 3] = 255;
+        changed = true;
+      }
+    }
+    if (changed) g.putImageData(im, x0, y0);
+  };
+
   const stamp = (x, y, col) => {
     const g = ctx(), s = live.current.size, t = live.current.tool;
+    if (t === 'eraser' && S.current.colorErase) {
+      colorEraseStamp(x, y, S.current.targetRgb, S.current.eraseBg);
+      return;
+    }
     g.fillStyle = col;
     if (t === 'pencil') g.fillRect(x, y, 1, 1);
     else if (t === 'eraser') { const e = s * 3 + 2; g.fillRect(x - (e >> 1), y - (e >> 1), e, e); }
@@ -800,8 +1038,9 @@ export default function Paint({ win, props, active }) {
   const spray = (p, col) => {
     const g = ctx(), r = live.current.size * 4 + 4;
     g.fillStyle = col;
-    for (let i = 0; i < 14; i++) {
-      const a = Math.random() * 6.283, d = Math.random() * r;
+    for (let i = 0; i < 16; i++) {
+      const a = Math.random() * 6.283185;
+      const d = Math.sqrt(Math.random()) * r;
       g.fillRect(Math.round(p.x + Math.cos(a) * d), Math.round(p.y + Math.sin(a) * d), 1, 1);
     }
   };
@@ -821,12 +1060,13 @@ export default function Paint({ win, props, active }) {
         y1 = a.y + Math.sign(y1 - a.y || 1) * m;
       }
     }
+    const half = lw % 2 ? 0.5 : 0;
     g.lineWidth = lw;
     g.strokeStyle = col;
     g.lineJoin = 'miter';
     g.lineCap = 'round';
-    const x = Math.min(a.x, x1) + 0.5, y = Math.min(a.y, y1) + 0.5, w = Math.abs(x1 - a.x), h = Math.abs(y1 - a.y);
-    if (t === 'line') { g.beginPath(); g.moveTo(a.x + 0.5, a.y + 0.5); g.lineTo(x1 + 0.5, y1 + 0.5); g.stroke(); return; }
+    const x = Math.min(a.x, x1) + half, y = Math.min(a.y, y1) + half, w = Math.abs(x1 - a.x), h = Math.abs(y1 - a.y);
+    if (t === 'line') { g.beginPath(); g.moveTo(a.x + half, a.y + half); g.lineTo(x1 + half, y1 + half); g.stroke(); return; }
     g.beginPath();
     if (t === 'rect') g.rect(x, y, w, h);
     else if (t === 'rrect') rrPath(g, x, y, w, h, Math.min(16, w / 3, h / 3));
@@ -840,13 +1080,14 @@ export default function Paint({ win, props, active }) {
     if (!pts?.length) return;
     const g = ctx();
     const { size: lw, fillMode: fm } = live.current;
+    const half = lw % 2 ? 0.5 : 0;
     g.lineWidth = lw;
     g.strokeStyle = col;
     g.lineJoin = 'miter';
     g.lineCap = 'round';
     g.beginPath();
-    g.moveTo(pts[0].x + 0.5, pts[0].y + 0.5);
-    for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x + 0.5, pts[i].y + 0.5);
+    g.moveTo(pts[0].x + half, pts[0].y + half);
+    for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x + half, pts[i].y + half);
     if (closed) {
       g.closePath();
       if (fm === 1) { g.fillStyle = other; g.fill(); g.stroke(); }
@@ -859,33 +1100,52 @@ export default function Paint({ win, props, active }) {
 
   const drawCurveStroke = (p0, c1, c2, p3, col) => {
     const g = ctx();
-    g.lineWidth = live.current.size;
+    const lw = live.current.size;
+    const half = lw % 2 ? 0.5 : 0;
+    g.lineWidth = lw;
     g.strokeStyle = col;
     g.lineCap = 'round';
     g.beginPath();
-    g.moveTo(p0.x + 0.5, p0.y + 0.5);
-    g.bezierCurveTo(c1.x + 0.5, c1.y + 0.5, c2.x + 0.5, c2.y + 0.5, p3.x + 0.5, p3.y + 0.5);
+    g.moveTo(p0.x + half, p0.y + half);
+    g.bezierCurveTo(c1.x + half, c1.y + half, c2.x + half, c2.y + half, p3.x + half, p3.y + half);
     g.stroke();
   };
 
+  // High-speed 32-bit scanline flood fill (zero per-pixel object allocations)
   const flood = (x, y, hex) => {
     const g = ctx(), { width: w, height: h } = cv.current;
     if (x < 0 || y < 0 || x >= w || y >= h) return;
-    const img = g.getImageData(0, 0, w, h), d = img.data, i0 = (y * w + x) * 4, t = [d[i0], d[i0 + 1], d[i0 + 2], d[i0 + 3]], f = hexToRgb(hex);
-    if (t[0] === f[0] && t[1] === f[1] && t[2] === f[2] && t[3] === 255) return;
-    const match = (i) => d[i] === t[0] && d[i + 1] === t[1] && d[i + 2] === t[2] && d[i + 3] === t[3];
-    const stack = [[x, y]];
+    const img = g.getImageData(0, 0, w, h);
+    const u32 = new Uint32Array(img.data.buffer);
+    const f = hexToRgb(hex);
+    const tmp = new Uint8Array(4);
+    tmp[0] = f[0]; tmp[1] = f[1]; tmp[2] = f[2]; tmp[3] = 255;
+    const fill32 = new Uint32Array(tmp.buffer)[0];
+    const target32 = u32[y * w + x];
+    if (target32 === fill32) return;
+
+    const stack = [x, y];
     while (stack.length) {
-      const [cx, cy0] = stack.pop();
+      const cy0 = stack.pop();
+      const cx = stack.pop();
       let cy = cy0;
-      while (cy >= 0 && match((cy * w + cx) * 4)) cy--;
+      while (cy >= 0 && u32[cy * w + cx] === target32) cy--;
       cy++;
       let l = false, r = false;
-      while (cy < h && match((cy * w + cx) * 4)) {
-        const i = (cy * w + cx) * 4;
-        d[i] = f[0]; d[i + 1] = f[1]; d[i + 2] = f[2]; d[i + 3] = 255;
-        if (cx > 0) { if (match(i - 4)) { if (!l) { stack.push([cx - 1, cy]); l = true; } } else l = false; }
-        if (cx < w - 1) { if (match(i + 4)) { if (!r) { stack.push([cx + 1, cy]); r = true; } } else r = false; }
+      while (cy < h) {
+        const idx = cy * w + cx;
+        if (u32[idx] !== target32) break;
+        u32[idx] = fill32;
+        if (cx > 0) {
+          if (u32[idx - 1] === target32) {
+            if (!l) { stack.push(cx - 1, cy); l = true; }
+          } else l = false;
+        }
+        if (cx < w - 1) {
+          if (u32[idx + 1] === target32) {
+            if (!r) { stack.push(cx + 1, cy); r = true; }
+          } else r = false;
+        }
         cy++;
       }
     }
@@ -896,10 +1156,12 @@ export default function Paint({ win, props, active }) {
   const hitSelHandle = (e, curSel) => {
     if (!curSel || !cv.current) return null;
     const r = cv.current.getBoundingClientRect();
-    const sx = r.left + curSel.x * zoom;
-    const sy = r.top + curSel.y * zoom;
-    const sw = curSel.w * zoom;
-    const sh = curSel.h * zoom;
+    const scaleX = r.width / cv.current.width;
+    const scaleY = r.height / cv.current.height;
+    const sx = r.left + curSel.x * scaleX;
+    const sy = r.top + curSel.y * scaleY;
+    const sw = curSel.w * scaleX;
+    const sh = curSel.h * scaleY;
     const cx = e.clientX;
     const cy = e.clientY;
     const handles = [
@@ -918,10 +1180,31 @@ export default function Paint({ win, props, active }) {
     return null;
   };
 
-  const down = async (e) => {
+  const updateCanvasCursor = (e, p) => {
+    if (!cv.current) return;
+    const { tool: t, sel: curSel } = live.current;
+    if (t === 'zoom') { cv.current.style.cursor = 'zoom-in'; return; }
+    if (t === 'picker') { cv.current.style.cursor = 'copy'; return; }
+    if (t === 'text') { cv.current.style.cursor = 'text'; return; }
+    if (curSel && (t === 'select' || t === 'freeselect')) {
+      const hId = hitSelHandle(e, curSel);
+      if (hId) { cv.current.style.cursor = HANDLE_CURSORS[hId]; return; }
+      if (p.x >= curSel.x && p.x < curSel.x + curSel.w && p.y >= curSel.y && p.y < curSel.y + curSel.h) {
+        cv.current.style.cursor = 'move';
+        return;
+      }
+    }
+    cv.current.style.cursor = 'crosshair';
+  };
+
+  const down = (e) => {
     if (e.button > 2) return;
     e.preventDefault();
-    const { tool: t, fg: f, bg: b, sel: curSel, zoom: z } = live.current;
+    if (live.current.textBox) {
+      commitTextBox();
+      return;
+    }
+    const { tool: t, fg: f, bg: b, sel: curSel, zoom: z, fontSize: fsPx } = live.current;
     const p = getPos(e), col = e.button === 2 ? b : f, other = e.button === 2 ? f : b;
     const s = S.current;
 
@@ -978,7 +1261,7 @@ export default function Paint({ win, props, active }) {
       return;
     }
 
-    // 3. Instant / Dialog tools
+    // 3. Instant / Inline Text tools
     if (t === 'fill') { pushUndo(); flood(p.x, p.y, col); return; }
     if (t === 'picker') {
       const cx = Math.max(0, Math.min(cv.current.width - 1, p.x));
@@ -997,32 +1280,33 @@ export default function Paint({ win, props, active }) {
       return;
     }
     if (t === 'text') {
-      const txt = await os.prompt({ title: 'Text', label: 'Enter the text to draw at the clicked position:' });
-      if (txt) {
-        pushUndo();
-        const g = ctx();
-        const fsPx = live.current.fontSize;
-        const lh = fsPx * 1.2;
-        const lines = txt.split('\n');
-        g.font = `${fsPx}px Arial, sans-serif`;
-        g.textBaseline = 'top';
-        if (!live.current.transparentSel) {
-          const maxW = Math.max(...lines.map((ln) => g.measureText(ln).width), 4);
-          g.fillStyle = live.current.bg;
-          g.fillRect(p.x, p.y, Math.ceil(maxW), Math.ceil(lines.length * lh));
-        }
-        g.fillStyle = col;
-        lines.forEach((ln, i) => g.fillText(ln, p.x, p.y + i * lh));
-      }
+      if (e.button === 2) return;
+      const clampedFs = Math.max(6, Math.min(160, Number(fsPx) || 18));
+      const bx = Math.max(0, Math.min(cv.current.width - 48, p.x));
+      const by = Math.max(0, Math.min(cv.current.height - 24, p.y));
+      const bw = Math.max(96, Math.min(260, cv.current.width - bx));
+      const bh = Math.max(32, Math.min(140, Math.ceil(clampedFs * 2.2) + 8));
+      const nextTb = { x: bx, y: by, w: bw, h: bh, text: '' };
+      setTextBox(nextTb);
+      live.current.textBox = nextTb;
+      setShowFontsBar(true);
+      requestAnimationFrame(() => textAreaRef.current?.focus());
       return;
     }
 
     // 4. Multi-step Curve Tool (Win95 3-step cubic Bezier)
     if (t === 'curve') {
+      if (s.curveStep > 0 && e.button !== s.curveBtn) {
+        cancelPendingMultiStep(true);
+        return;
+      }
       cv.current.setPointerCapture(e.pointerId);
       if (s.curveStep === 0) {
+        s.prevDirty = live.current.dirty;
+        ensureBaseCanvas();
         pushUndo();
-        s.curveBase = ctx().getImageData(0, 0, cv.current.width, cv.current.height);
+        s.curveUndoPushed = true;
+        s.curveBtn = e.button;
         s.curveStep = 0.5;
         s.p0 = p;
         s.p3 = p;
@@ -1032,13 +1316,14 @@ export default function Paint({ win, props, active }) {
         setCurveHint('Drag to draw baseline');
       } else if (s.curveStep === 1) {
         s.c1 = p;
+        s.c2 = p;
         s.draggingCurve = true;
-        ctx().putImageData(s.curveBase, 0, 0);
-        drawCurveStroke(s.p0, s.c1, s.p3, s.p3, s.col);
+        restoreBaseCanvas();
+        drawCurveStroke(s.p0, s.c1, s.c2, s.p3, s.col);
       } else if (s.curveStep === 2) {
         s.c2 = p;
         s.draggingCurve = true;
-        ctx().putImageData(s.curveBase, 0, 0);
+        restoreBaseCanvas();
         drawCurveStroke(s.p0, s.c1, s.c2, s.p3, s.col);
       }
       return;
@@ -1048,28 +1333,31 @@ export default function Paint({ win, props, active }) {
     if (t === 'polygon') {
       cv.current.setPointerCapture(e.pointerId);
       if (!s.polyPts?.length) {
+        s.prevDirty = live.current.dirty;
+        ensureBaseCanvas();
         pushUndo();
-        s.polyBase = ctx().getImageData(0, 0, cv.current.width, cv.current.height);
+        s.polyUndoPushed = true;
         s.polyPts = [p, p];
         s.polyCol = col;
         s.polyOther = other;
         s.polyDrag = true;
-        setCurveHint('Click vertices; double-click or click start to close');
+        setCurveHint('Click vertices; double-click or right-click to close');
       } else {
         const first = s.polyPts[0];
         const nearStart = Math.hypot(p.x - first.x, p.y - first.y) <= Math.max(5, 6 / z);
         if (nearStart || e.detail >= 2 || e.button === 2) {
-          ctx().putImageData(s.polyBase, 0, 0);
+          restoreBaseCanvas();
           drawPolygonPreview(s.polyPts, s.polyCol, s.polyOther, true);
           s.polyPts = [];
-          s.polyBase = null;
           s.polyDrag = false;
+          s.polyUndoPushed = false;
           setCurveHint('');
           return;
         }
-        s.polyPts.push(p);
+        const prevPt = s.polyPts[s.polyPts.length - 1];
+        if (!prevPt || prevPt.x !== p.x || prevPt.y !== p.y) s.polyPts.push(p);
         s.polyDrag = true;
-        ctx().putImageData(s.polyBase, 0, 0);
+        restoreBaseCanvas();
         drawPolygonPreview(s.polyPts, s.polyCol, s.polyOther, false);
       }
       return;
@@ -1078,22 +1366,40 @@ export default function Paint({ win, props, active }) {
     // 6. Standard drawing tools
     cv.current.setPointerCapture(e.pointerId);
     pushUndo();
-    Object.assign(s, { drawing: true, start: p, last: p, col, other });
+    const isColorErase = t === 'eraser' && e.button === 2;
+    Object.assign(s, {
+      drawing: true,
+      start: p,
+      last: p,
+      col,
+      other,
+      colorErase: isColorErase,
+      targetRgb: isColorErase ? hexToRgb(f) : null,
+      eraseBg: isColorErase ? hexToRgb(b) : null,
+    });
     if (['line', 'rect', 'ellipse', 'rrect'].includes(t)) {
-      s.base = ctx().getImageData(0, 0, cv.current.width, cv.current.height);
+      s.useBase = true;
+      ensureBaseCanvas();
     } else if (t === 'airbrush') {
+      s.useBase = false;
       spray(p, col);
+      clearInterval(s.timer);
       s.timer = setInterval(() => spray(s.last, col), 30);
     } else {
+      s.useBase = false;
       stamp(p.x, p.y, t === 'eraser' ? b : col);
     }
   };
 
   const move = (e) => {
     const p = getPos(e);
-    setPos(p);
+    if (coordRef.current) coordRef.current.textContent = `${p.x}, ${p.y}`;
     const s = S.current;
     const t = live.current.tool;
+
+    if (!s.selMode && !s.drawing && !s.draggingCurve && !s.polyDrag) {
+      updateCanvasCursor(e, p);
+    }
 
     // Selection interactions
     if (s.selMode === 'marquee') {
@@ -1135,13 +1441,15 @@ export default function Paint({ win, props, active }) {
       if (s.handle.includes('s')) nh = Math.max(1, r.h + dy);
       if (s.handle.includes('w')) { nw = Math.max(1, r.w - dx); nx = r.x + r.w - nw; }
       if (s.handle.includes('n')) { nh = Math.max(1, r.h - dy); ny = r.y + r.h - nh; }
-      const rc = document.createElement('canvas');
-      rc.width = nw;
-      rc.height = nh;
-      const rg = rc.getContext('2d');
-      rg.imageSmoothingEnabled = false;
-      rg.drawImage(s.origCanvas, 0, 0, nw, nh);
-      const next = { ...live.current.sel, x: nx, y: ny, w: nw, h: nh, canvas: rc, mask: null };
+      if (e.shiftKey && s.handle.length === 2 && r.w > 0 && r.h > 0) {
+        const scale = Math.max(nw / r.w, nh / r.h);
+        nw = Math.max(1, Math.round(r.w * scale));
+        nh = Math.max(1, Math.round(r.h * scale));
+        if (s.handle.includes('w')) nx = r.x + r.w - nw;
+        if (s.handle.includes('n')) ny = r.y + r.h - nh;
+      }
+      // Keep sel.canvas untouched during drag so renderSelCanvas isn't recomputed per frame!
+      const next = { ...live.current.sel, x: nx, y: ny, w: nw, h: nh };
       setSel(next);
       live.current.sel = next;
       return;
@@ -1151,15 +1459,16 @@ export default function Paint({ win, props, active }) {
     if (t === 'curve') {
       if (s.curveStep === 0.5) {
         s.p3 = p;
-        ctx().putImageData(s.curveBase, 0, 0);
+        restoreBaseCanvas();
         drawCurveStroke(s.p0, s.p0, s.p3, s.p3, s.col);
       } else if (s.curveStep === 1 && s.draggingCurve) {
         s.c1 = p;
-        ctx().putImageData(s.curveBase, 0, 0);
-        drawCurveStroke(s.p0, s.c1, s.p3, s.p3, s.col);
+        s.c2 = p;
+        restoreBaseCanvas();
+        drawCurveStroke(s.p0, s.c1, s.c2, s.p3, s.col);
       } else if (s.curveStep === 2 && s.draggingCurve) {
         s.c2 = p;
-        ctx().putImageData(s.curveBase, 0, 0);
+        restoreBaseCanvas();
         drawCurveStroke(s.p0, s.c1, s.c2, s.p3, s.col);
       }
       return;
@@ -1168,14 +1477,14 @@ export default function Paint({ win, props, active }) {
     // Polygon segment drag
     if (t === 'polygon' && s.polyDrag && s.polyPts?.length) {
       s.polyPts[s.polyPts.length - 1] = p;
-      ctx().putImageData(s.polyBase, 0, 0);
+      restoreBaseCanvas();
       drawPolygonPreview(s.polyPts, s.polyCol, s.polyOther, false);
       return;
     }
 
     if (!s.drawing) return;
-    if (s.base) {
-      ctx().putImageData(s.base, 0, 0);
+    if (s.useBase) {
+      restoreBaseCanvas();
       drawShape(t, s.start, p, s.col, s.other, e.shiftKey);
     } else if (t === 'airbrush') {
       s.last = p;
@@ -1258,13 +1567,35 @@ export default function Paint({ win, props, active }) {
       return;
     }
 
-    if (s.selMode === 'move' || s.selMode === 'resize') {
+    if (s.selMode === 'move') {
       s.selMode = null;
+      return;
+    }
+
+    if (s.selMode === 'resize') {
+      s.selMode = null;
+      const cur = live.current.sel;
+      if (cur && s.origCanvas && (cur.w !== s.origCanvas.width || cur.h !== s.origCanvas.height)) {
+        const rc = document.createElement('canvas');
+        rc.width = cur.w;
+        rc.height = cur.h;
+        const rg = rc.getContext('2d');
+        rg.imageSmoothingEnabled = false;
+        rg.drawImage(s.origCanvas, 0, 0, cur.w, cur.h);
+        const baked = { ...cur, canvas: rc, mask: null };
+        setSel(baked);
+        live.current.sel = baked;
+      }
+      s.origCanvas = null;
       return;
     }
 
     if (t === 'curve') {
       if (s.curveStep === 0.5) {
+        if (s.p0.x === s.p3.x && s.p0.y === s.p3.y) {
+          cancelPendingMultiStep(true);
+          return;
+        }
         s.curveStep = 1;
         setCurveHint('Click or drag for 1st curve bend');
       } else if (s.curveStep === 1 && s.draggingCurve) {
@@ -1274,7 +1605,7 @@ export default function Paint({ win, props, active }) {
       } else if (s.curveStep === 2 && s.draggingCurve) {
         s.draggingCurve = false;
         s.curveStep = 0;
-        s.curveBase = null;
+        s.curveUndoPushed = false;
         setCurveHint('');
       }
       return;
@@ -1288,50 +1619,143 @@ export default function Paint({ win, props, active }) {
     if (!s.drawing) return;
     clearInterval(s.timer);
     s.drawing = false;
-    s.base = null;
+    s.useBase = false;
+    s.colorErase = false;
+  };
+
+  // Direct Canvas Edge Resize Handles (right, bottom, corner)
+  const startCanvasResize = (mode, e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    commitTextBox();
+    cancelPendingMultiStep(false);
+    commitSel();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const s = S.current;
+    s.cvResize = { mode, startX: e.clientX, startY: e.clientY, startW: dim.w, startH: dim.h, nw: dim.w, nh: dim.h };
+    setCvPreview({ w: dim.w, h: dim.h });
+  };
+
+  const moveCanvasResize = (e) => {
+    const cr = S.current.cvResize;
+    if (!cr) return;
+    const z = live.current.zoom;
+    const dx = Math.round((e.clientX - cr.startX) / z);
+    const dy = Math.round((e.clientY - cr.startY) / z);
+    const nw = cr.mode === 's' ? cr.startW : Math.max(16, Math.min(4000, cr.startW + dx));
+    const nh = cr.mode === 'e' ? cr.startH : Math.max(16, Math.min(4000, cr.startH + dy));
+    if (nw !== cr.nw || nh !== cr.nh) {
+      cr.nw = nw;
+      cr.nh = nh;
+      setCvPreview({ w: nw, h: nh });
+    }
+  };
+
+  const endCanvasResize = () => {
+    const cr = S.current.cvResize;
+    if (!cr) return;
+    S.current.cvResize = null;
+    setCvPreview(null);
+    if (cr.nw !== cr.startW || cr.nh !== cr.startH) {
+      pushUndo();
+      resizeCanvas(cr.nw, cr.nh);
+    }
   };
 
   const selectTool = (id) => {
     if (id !== tool) {
+      commitTextBox();
       if (id !== 'select' && id !== 'freeselect') commitSel();
-      cancelPendingMultiStep();
+      cancelPendingMultiStep(true);
+      clearInterval(S.current.timer);
+      S.current.drawing = false;
       if (tool !== 'picker') prevTool.current = tool;
+      if (id === 'text') setShowFontsBar(true);
       setTool(id);
     }
   };
 
+  const startDragFontsBar = (e) => {
+    if (e.button !== 0 || e.target.closest('.tb-btn')) return;
+    e.preventDefault();
+    const sx = e.clientX;
+    const sy = e.clientY;
+    const orig = fontsBarPos;
+    const mv = (ev) => {
+      setFontsBarPos({
+        left: Math.max(4, orig.left + (ev.clientX - sx)),
+        top: Math.max(22, orig.top + (ev.clientY - sy)),
+      });
+    };
+    const end = () => {
+      window.removeEventListener('pointermove', mv);
+      window.removeEventListener('pointerup', end);
+    };
+    window.addEventListener('pointermove', mv);
+    window.addEventListener('pointerup', end);
+  };
+
+  const handleKeyRef = useRef();
+  handleKeyRef.current = (e) => {
+    if (e.target.closest?.('input,textarea,select')) return;
+    const k = e.key.toLowerCase();
+    if (e.ctrlKey && k === 'z') { e.preventDefault(); doUndo(); }
+    else if (e.ctrlKey && k === 'y') { e.preventDefault(); doRedo(); }
+    else if (e.ctrlKey && k === 'c') { e.preventDefault(); copyImg(); }
+    else if (e.ctrlKey && k === 'x') { e.preventDefault(); cutImg(); }
+    else if (e.ctrlKey && k === 'v') { e.preventDefault(); pasteImg(); }
+    else if (e.ctrlKey && k === 'a') { e.preventDefault(); selectAll(); }
+    else if (e.ctrlKey && k === 'g') { e.preventDefault(); setShowGrid((g) => !g); }
+    else if (e.ctrlKey && (e.key === '=' || e.key === '+')) {
+      e.preventDefault();
+      setZoom((z) => ZOOM_VALS[Math.min(ZOOM_VALS.length - 1, Math.max(0, ZOOM_VALS.indexOf(z)) + 1)]);
+    } else if (e.ctrlKey && e.key === '-') {
+      e.preventDefault();
+      setZoom((z) => ZOOM_VALS[Math.max(0, ZOOM_VALS.indexOf(z) - 1)]);
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (live.current.sel) { e.preventDefault(); deleteSel(); }
+    } else if (e.key === 'Escape') {
+      if (live.current.textBox) { e.preventDefault(); setTextBox(null); live.current.textBox = null; }
+      else if (live.current.sel) { e.preventDefault(); commitSel(); }
+      cancelPendingMultiStep(true);
+    } else if (e.key === 'Enter' && S.current.polyPts?.length >= 3) {
+      e.preventDefault();
+      restoreBaseCanvas();
+      drawPolygonPreview(S.current.polyPts, S.current.polyCol, S.current.polyOther, true);
+      S.current.polyPts = [];
+      S.current.polyUndoPushed = false;
+      setCurveHint('');
+    } else if (e.ctrlKey && !e.shiftKey && k === 's') { e.preventDefault(); save(false); }
+    else if (e.ctrlKey && e.shiftKey && k === 's') { e.preventDefault(); saveWithDialog(); }
+    else if (e.ctrlKey && e.shiftKey && k === 'o') { e.preventDefault(); openFromPC(); }
+    else if (e.ctrlKey && !e.shiftKey && k === 'o') { e.preventDefault(); openImg(); }
+    else if (e.ctrlKey && k === 'n') { e.preventDefault(); newImg(); }
+  };
+
   useEffect(() => {
     if (!active) return;
-    const h = (e) => {
-      if (e.target.closest?.('input,textarea,select')) return;
-      const k = e.key.toLowerCase();
-      if (e.ctrlKey && k === 'z') { e.preventDefault(); doUndo(); }
-      else if (e.ctrlKey && k === 'y') { e.preventDefault(); doRedo(); }
-      else if (e.ctrlKey && k === 'c') { e.preventDefault(); copyImg(); }
-      else if (e.ctrlKey && k === 'x') { e.preventDefault(); cutImg(); }
-      else if (e.ctrlKey && k === 'v') { e.preventDefault(); pasteImg(); }
-      else if (e.ctrlKey && k === 'a') { e.preventDefault(); selectAll(); }
-      else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (live.current.sel) { e.preventDefault(); deleteSel(); }
-      } else if (e.key === 'Escape') {
-        if (live.current.sel) { e.preventDefault(); commitSel(); }
-        cancelPendingMultiStep();
-      } else if (e.key === 'Enter' && S.current.polyPts?.length >= 3) {
-        e.preventDefault();
-        ctx().putImageData(S.current.polyBase, 0, 0);
-        drawPolygonPreview(S.current.polyPts, S.current.polyCol, S.current.polyOther, true);
-        S.current.polyPts = [];
-        S.current.polyBase = null;
-        setCurveHint('');
-      } else if (e.ctrlKey && !e.shiftKey && k === 's') { e.preventDefault(); save(false); }
-      else if (e.ctrlKey && e.shiftKey && k === 's') { e.preventDefault(); saveWithDialog(); }
-      else if (e.ctrlKey && e.shiftKey && k === 'o') { e.preventDefault(); openFromPC(); }
-      else if (e.ctrlKey && !e.shiftKey && k === 'o') { e.preventDefault(); openImg(); }
-      else if (e.ctrlKey && k === 'n') { e.preventDefault(); newImg(); }
-    };
+    const h = (e) => handleKeyRef.current?.(e);
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
-  });
+  }, [active]);
+
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    const onWheel = (e) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      const step = e.deltaY < 0 ? 1 : -1;
+      setZoom((z) => {
+        const i = ZOOM_VALS.indexOf(z);
+        const ni = Math.max(0, Math.min(ZOOM_VALS.length - 1, (i < 0 ? 1 : i) + step));
+        return ZOOM_VALS[ni];
+      });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   // --- SmartTransfer Helpers ---
   const hasPaintContent = () => {
@@ -1345,6 +1769,7 @@ export default function Paint({ win, props, active }) {
   };
 
   const exportTransferBlob = async () => {
+    commitTextBox();
     const curSel = live.current.sel;
     const srcCanvas = curSel
       ? buildRenderableSelCanvas(curSel, live.current.transparentSel, live.current.bg)
@@ -1356,11 +1781,13 @@ export default function Paint({ win, props, active }) {
 
   const receiveTransfer = async (transfer, action = 'open') => {
     if (!transfer) return false;
+    commitTextBox();
+    cancelPendingMultiStep(false);
     let blob = transfer.payload instanceof Blob
       ? transfer.payload
       : await SmartTransfer.imageSrcToBlob(String(transfer.payload || ''));
     if (!blob) {
-      os.msg({ icon: 'error', title: 'Paint', text: 'Received transfer does not contain valid image data.' });
+      os.msg({ icon: 'error', title: 'WinBox Paint', text: 'Received transfer does not contain valid image data.' });
       return false;
     }
     blob = await SmartTransfer.normalizeImageBlob(blob);
@@ -1388,10 +1815,7 @@ export default function Paint({ win, props, active }) {
       }
       commitSel();
       pushUndo();
-      const c = cv.current;
-      c.width = w;
-      c.height = h;
-      ctx().drawImage(bmp, 0, 0, w, h);
+      drawOpaqueImageToCanvas(bmp, w, h);
       setDim({ w, h });
       setSel(null);
       live.current.sel = null;
@@ -1400,7 +1824,7 @@ export default function Paint({ win, props, active }) {
       setDirty(true);
       return true;
     } catch {
-      os.msg({ icon: 'error', title: 'Paint', text: 'Paint could not decode the received image.' });
+      os.msg({ icon: 'error', title: 'WinBox Paint', text: 'WinBox Paint could not decode the received image.' });
       return false;
     }
   };
@@ -1453,12 +1877,12 @@ export default function Paint({ win, props, active }) {
     try {
       const t = await SmartTransfer.pull({ sourceApp, targetApp: 'paint', kind: 'image' });
       if (!t) {
-        os.msg({ icon: 'info', title: 'Paint', text: `No image available from ${SmartTransfer.APP_NAMES[sourceApp]}.` });
+        os.msg({ icon: 'info', title: 'WinBox Paint', text: `No image available from ${SmartTransfer.APP_NAMES[sourceApp]}.` });
         return;
       }
       await receiveTransfer(t, 'open');
     } catch (e) {
-      os.msg({ icon: 'error', title: 'Paint', text: e.message });
+      os.msg({ icon: 'error', title: 'WinBox Paint', text: e.message });
     }
   };
 
@@ -1481,7 +1905,7 @@ export default function Paint({ win, props, active }) {
     {
       label: '&Edit',
       items: [
-        { label: '&Undo', shortcut: 'Ctrl+Z', disabled: !undo.current.length && !sel?.fromPaste, onClick: doUndo },
+        { label: '&Undo', shortcut: 'Ctrl+Z', disabled: !undo.current.length && !sel?.fromPaste && !textBox, onClick: doUndo },
         { label: '&Repeat', shortcut: 'Ctrl+Y', disabled: !redo.current.length, onClick: doRedo },
         { sep: true },
         { label: 'Cu&t', shortcut: 'Ctrl+X', onClick: cutImg },
@@ -1496,7 +1920,10 @@ export default function Paint({ win, props, active }) {
     {
       label: '&View',
       items: [
+        { label: '&Text Toolbar', checked: showFontsBar, disabled: tool !== 'text' && !textBox, onClick: () => setShowFontsBar((v) => !v) },
+        { sep: true },
         { label: '&Zoom', sub: ZOOM_VALS.map((z) => ({ label: `${z}x (${Math.round(z * 100)}%)`, radio: true, checked: zoom === z, onClick: () => setZoom(z) })) },
+        { label: 'Show &Grid (at 4x+)', shortcut: 'Ctrl+G', checked: showGrid, onClick: () => setShowGrid((v) => !v) },
         { sep: true },
         { label: '&Opaque Selection', radio: true, checked: !transparentSel, onClick: () => setTransparentSel(false) },
         { label: '&Transparent Selection', radio: true, checked: transparentSel, onClick: () => setTransparentSel(true) },
@@ -1527,11 +1954,11 @@ export default function Paint({ win, props, active }) {
     {
       label: '&Send',
       items: () => [
-        { label: 'Send to &WordPad (current/selected image)', disabled: !hasPaintContent(), onClick: sendToWordPad },
-        { label: 'Send to &Internet Explorer (image preview)', disabled: !hasPaintContent(), onClick: sendToBrowser },
+        { label: 'Send to &WinBox Pad (current/selected image)', disabled: !hasPaintContent(), onClick: sendToWordPad },
+        { label: 'Send to &WinBox Explorer (image preview)', disabled: !hasPaintContent(), onClick: sendToBrowser },
         { sep: true },
-        { label: 'Get from &Internet Explorer (selected image)', disabled: !SmartTransfer.canPull('browser', 'image'), onClick: () => pullFrom('browser') },
-        { label: 'Get from &WordPad (selected image)', disabled: !SmartTransfer.canPull('wordpad', 'image'), onClick: () => pullFrom('wordpad') },
+        { label: 'Get from &WinBox Explorer (selected image)', disabled: !SmartTransfer.canPull('browser', 'image'), onClick: () => pullFrom('browser') },
+        { label: 'Get from &WinBox Pad (selected image)', disabled: !SmartTransfer.canPull('wordpad', 'image'), onClick: () => pullFrom('wordpad') },
         { sep: true },
         { label: 'Transfer &History & Cache...', onClick: () => openTransferHistoryDialog(os) },
       ],
@@ -1540,7 +1967,7 @@ export default function Paint({ win, props, active }) {
       label: '&Help',
       items: [
         { label: '&Help Topics', onClick: () => os.open('help') },
-        { label: '&About Paint', onClick: () => os.msg({ icon: 'info', title: 'About Paint', text: 'Paint\nWindows 95 Smart Edition\nSupports Select, Free-Form Select, Move/Copy/Cut/Paste/Crop, Stretch/Skew, 0.5x-4x Zoom, BMP/PNG/GIF/JPG/WebP Save, and Smart Office Transfer.' }) },
+        { label: '&About WinBox Paint', onClick: () => os.msg({ icon: 'info', title: 'About WinBox Paint', text: 'WinBox Paint\nWinBox Paint Retro Nostalgia\nSupports Select, Free-Form Select, Color Eraser (right-drag), Inline Text, Curve, Polygon, Stretch/Skew, 0.5x-8x Zoom & Pixel Grid, BMP/PNG/GIF/JPG/WebP Save, and Smart Office Transfer.' }) },
       ],
     },
   ];
@@ -1583,8 +2010,8 @@ export default function Paint({ win, props, active }) {
       { label: 'C&lear Image', onClick: clearImg },
       { label: '&Attributes...', onClick: attrs },
       { sep: true },
-      { label: 'Send to &WordPad', disabled: !hasPaintContent(), onClick: sendToWordPad },
-      { label: 'Send to &Internet Explorer', disabled: !hasPaintContent(), onClick: sendToBrowser },
+      { label: 'Send to &WinBox Pad', disabled: !hasPaintContent(), onClick: sendToWordPad },
+      { label: 'Send to &WinBox Explorer', disabled: !hasPaintContent(), onClick: sendToBrowser },
     ]);
   };
 
@@ -1604,6 +2031,7 @@ export default function Paint({ win, props, active }) {
                 key={id}
                 title={label}
                 className={'btn tool-btn ' + (tool === id ? 'pressed' : '')}
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => selectTool(id)}
               >
                 <ToolIcon id={id} />
@@ -1613,7 +2041,7 @@ export default function Paint({ win, props, active }) {
           <div className="tool-opts sunken">
             {tool === 'zoom' &&
               ZOOM_VALS.map((z) => (
-                <button key={z} className={'opt ' + (zoom === z ? 'on' : '')} onClick={() => setZoom(z)}>
+                <button key={z} className={'opt ' + (zoom === z ? 'on' : '')} onMouseDown={(e) => e.preventDefault()} onClick={() => setZoom(z)}>
                   {z}x
                 </button>
               ))}
@@ -1622,6 +2050,7 @@ export default function Paint({ win, props, active }) {
                 <button
                   className={'opt tall ' + (!transparentSel ? 'on' : '')}
                   title="Draw Opaque (background color covers)"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => setTransparentSel(false)}
                 >
                   <svg width="34" height="22" viewBox="0 0 34 22">
@@ -1634,6 +2063,7 @@ export default function Paint({ win, props, active }) {
                 <button
                   className={'opt tall ' + (transparentSel ? 'on' : '')}
                   title="Draw Transparent (background color shows through)"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => setTransparentSel(true)}
                 >
                   <svg width="34" height="22" viewBox="0 0 34 22">
@@ -1645,7 +2075,7 @@ export default function Paint({ win, props, active }) {
               </>
             )}
             {sizeOpts.map((s) => (
-              <button key={s} className={'opt ' + (size === s ? 'on' : '')} onClick={() => setSize(s)}>
+              <button key={s} className={'opt ' + (size === s ? 'on' : '')} onMouseDown={(e) => e.preventDefault()} onClick={() => setSize(s)}>
                 <i style={{ width: 24, height: Math.min(s * 2, 12), background: '#000', display: 'block', borderRadius: tool === 'brush' ? 8 : 0 }} />
               </button>
             ))}
@@ -1655,21 +2085,20 @@ export default function Paint({ win, props, active }) {
                   key={i}
                   className={'opt ' + (fillMode === i ? 'on' : '')}
                   title={['Outline', 'Outline + fill', 'Filled'][i]}
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => setFillMode(i)}
                 >
                   {g}
                 </button>
               ))}
-            {tool === 'text' &&
-              [12, 18, 28, 40].map((s) => (
-                <button key={s} className={'opt ' + (fontSize === s ? 'on' : '')} onClick={() => setFontSize(s)}>
-                  {s}pt
-                </button>
-              ))}
           </div>
         </div>
 
-        <div className="field paint-scroll" ref={wrap} onContextMenu={paintContextMenu}>
+        <div
+          className="field paint-scroll"
+          ref={wrap}
+          onContextMenu={paintContextMenu}
+        >
           <div className="paint-stage" style={{ width: dim.w * zoom, height: dim.h * zoom }}>
             <canvas
               ref={cv}
@@ -1678,13 +2107,13 @@ export default function Paint({ win, props, active }) {
                 width: dim.w * zoom,
                 height: dim.h * zoom,
                 imageRendering: zoom >= 1 ? 'pixelated' : 'auto',
-                cursor: tool === 'zoom' ? 'zoom-in' : tool === 'picker' ? 'copy' : (sel && pos && (tool === 'select' || tool === 'freeselect') && pos.x >= sel.x && pos.x < sel.x + sel.w && pos.y >= sel.y && pos.y < sel.y + sel.h) ? 'move' : 'crosshair',
+                cursor: 'crosshair',
               }}
               onPointerDown={down}
               onPointerMove={move}
               onPointerUp={up}
               onPointerCancel={up}
-              onPointerLeave={() => setPos(null)}
+              onPointerLeave={() => { if (coordRef.current) coordRef.current.textContent = ''; }}
               onContextMenu={(e) => {
                 const curTool = live.current.tool;
                 if (curTool === 'select' || curTool === 'freeselect' || live.current.sel) {
@@ -1695,6 +2124,17 @@ export default function Paint({ win, props, active }) {
                 }
               }}
             />
+
+            {showGrid && zoom >= 4 && (
+              <div
+                className="paint-grid-ov"
+                style={{
+                  backgroundSize: `${zoom}px ${zoom}px`,
+                  backgroundImage:
+                    'linear-gradient(to right, rgba(128,128,128,0.38) 1px, transparent 1px), linear-gradient(to bottom, rgba(128,128,128,0.38) 1px, transparent 1px)',
+                }}
+              />
+            )}
 
             {sel && (
               <>
@@ -1753,12 +2193,97 @@ export default function Paint({ win, props, active }) {
                 />
               </svg>
             )}
+
+            {textBox && (
+              <textarea
+                ref={textAreaRef}
+                className="paint-text-box"
+                value={textBox.text}
+                onChange={(e) => {
+                  const next = { ...textBox, text: e.target.value };
+                  setTextBox(next);
+                  live.current.textBox = next;
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setTextBox(null);
+                    live.current.textBox = null;
+                  } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    commitTextBox();
+                  }
+                }}
+                onBlur={(e) => {
+                  if (e.relatedTarget?.closest?.('.paint-fonts-bar, .paint-tools, .paint-pal')) return;
+                  if (S.current.keepTextOpen) { S.current.keepTextOpen = false; return; }
+                  commitTextBox();
+                }}
+                style={{
+                  left: textBox.x * zoom,
+                  top: textBox.y * zoom,
+                  width: textBox.w * zoom,
+                  height: textBox.h * zoom,
+                  fontFamily: `"${fontFamily}", Arial, sans-serif`,
+                  fontSize: Math.max(6, Math.min(160, Number(fontSize) || 18)) * zoom,
+                  fontWeight: textBold ? 'bold' : 'normal',
+                  fontStyle: textItalic ? 'italic' : 'normal',
+                  textDecoration: textUnderline ? 'underline' : 'none',
+                  lineHeight: 1.2,
+                  color: fg,
+                  background: transparentSel ? 'transparent' : bg,
+                }}
+              />
+            )}
+
+            {cvPreview && (
+              <div
+                className="paint-cv-preview"
+                style={{ width: cvPreview.w * zoom, height: cvPreview.h * zoom }}
+              />
+            )}
+
+            {/* Classic Win95 Canvas Resize Handles */}
+            <div
+              className="paint-cv-h"
+              title="Drag to resize canvas width"
+              style={{ right: -6, top: 'calc(50% - 3px)', cursor: 'ew-resize' }}
+              onPointerDown={(e) => startCanvasResize('e', e)}
+              onPointerMove={moveCanvasResize}
+              onPointerUp={endCanvasResize}
+              onPointerCancel={endCanvasResize}
+            />
+            <div
+              className="paint-cv-h"
+              title="Drag to resize canvas height"
+              style={{ left: 'calc(50% - 3px)', bottom: -6, cursor: 'ns-resize' }}
+              onPointerDown={(e) => startCanvasResize('s', e)}
+              onPointerMove={moveCanvasResize}
+              onPointerUp={endCanvasResize}
+              onPointerCancel={endCanvasResize}
+            />
+            <div
+              className="paint-cv-h"
+              title="Drag to resize canvas"
+              style={{ right: -6, bottom: -6, cursor: 'nwse-resize' }}
+              onPointerDown={(e) => startCanvasResize('se', e)}
+              onPointerMove={moveCanvasResize}
+              onPointerUp={endCanvasResize}
+              onPointerCancel={endCanvasResize}
+            />
           </div>
         </div>
       </div>
 
       <div className="paint-pal">
-        <div className="colors-now sunken">
+        <div
+          className="colors-now sunken"
+          title="Click to swap Foreground / Background colors"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => { setFg(bg); setBg(fg); }}
+        >
           <div className="cn-bg" style={{ background: bg }} />
           <div className="cn-fg" style={{ background: fg }} />
         </div>
@@ -1768,16 +2293,24 @@ export default function Paint({ win, props, active }) {
               key={c}
               className="pal-c sunken"
               style={{ background: c }}
-              title={c}
+              title={`${c} (Left-click: Foreground, Right-click: Background)`}
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => setFg(c)}
               onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setBg(c); }}
             />
           ))}
         </div>
-        <label className="btn tool" title="Edit foreground colour" style={{ position: 'relative', marginLeft: 6 }}>
+        <label
+          className="btn tool"
+          title="Left-click: Edit Foreground | Right-click: Edit Background"
+          style={{ position: 'relative', marginLeft: 6 }}
+          onMouseDown={(e) => e.preventDefault()}
+          onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); bgPickerRef.current?.click(); }}
+        >
           Edit…
           <input type="color" value={fg} onChange={(e) => setFg(e.target.value)} style={{ position: 'absolute', inset: 0, opacity: 0, width: '100%', cursor: 'pointer' }} />
         </label>
+        <input ref={bgPickerRef} type="color" value={bg} onChange={(e) => setBg(e.target.value)} style={{ position: 'fixed', left: -9999, opacity: 0 }} aria-hidden="true" tabIndex={-1} />
         {sel && (
           <div style={{ display: 'flex', gap: 4, marginLeft: 'auto' }}>
             <button className="btn tool" onClick={cropToSelection} title="Crop image to selection">Crop</button>
@@ -1788,14 +2321,99 @@ export default function Paint({ win, props, active }) {
 
       <StatusBar>
         <span>
-          {localFile ? `PC: ${localFile.name} — ` : fileId ? `C:\\ — ` : ''}
-          {curveHint || TOOLS.find((t) => t[0] === tool)?.[1]}
+          {localFile ? `PC: ${localFile.name} — ` : fileId ? 'C:\\ — ' : ''}
+          {tool === 'eraser' ? 'Eraser (Right-drag: Color Eraser)' : (curveHint || TOOLS.find((t) => t[0] === tool)?.[1])}
           {sel ? ` | Sel: ${sel.w}x${sel.h} (${transparentSel ? 'Transparent' : 'Opaque'})` : ''}
         </span>
-        <span style={{ minWidth: 68 }}>{pos ? `${pos.x}, ${pos.y}` : ''}</span>
+        <span ref={coordRef} style={{ minWidth: 68 }} />
         <span style={{ minWidth: 46 }}>{zoom}x</span>
-        <span style={{ minWidth: 80 }}>{dim.w} x {dim.h}</span>
+        <span style={{ minWidth: 80 }}>{cvPreview ? `${cvPreview.w} x ${cvPreview.h}` : `${dim.w} x ${dim.h}`}</span>
       </StatusBar>
+
+      {(tool === 'text' || textBox) && showFontsBar && (
+        <div
+          className="paint-fonts-bar"
+          style={{ left: fontsBarPos.left, top: fontsBarPos.top }}
+          onMouseDown={() => { S.current.keepTextOpen = true; }}
+        >
+          <div className="paint-fonts-tb" onPointerDown={startDragFontsBar}>
+            <span>Fonts</span>
+            <button
+              type="button"
+              className="tb-btn close"
+              aria-label="Close Fonts"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => { setShowFontsBar(false); textAreaRef.current?.focus(); }}
+            >
+              <svg width="8" height="7" viewBox="0 0 8 7"><path d="M0 0h2l2 2 2-2h2L5 3.5 8 7H6L4 5 2 7H0l3-3.5z" /></svg>
+            </button>
+          </div>
+          <div className="paint-fonts-row">
+            <select
+              className="field paint-fonts-sel"
+              title="Font"
+              value={fontFamily}
+              onChange={(e) => {
+                setFontFamily(e.target.value);
+                requestAnimationFrame(() => textAreaRef.current?.focus());
+              }}
+            >
+              {PAINT_FONTS.map((f) => (
+                <option key={f} value={f}>{f}</option>
+              ))}
+            </select>
+            <input
+              className="field paint-fonts-sz"
+              type="number"
+              min="6"
+              max="160"
+              list={`paint-fs-${win.id}`}
+              title="Font size"
+              value={fontSize}
+              onChange={(e) => setFontSize(Math.max(1, Math.min(160, Number(e.target.value) || 12)))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  textAreaRef.current?.focus();
+                }
+              }}
+            />
+            <datalist id={`paint-fs-${win.id}`}>
+              {PAINT_FONT_SIZES.map((sz) => <option key={sz} value={sz} />)}
+            </datalist>
+            <button
+              type="button"
+              className={'btn paint-fonts-biu ' + (textBold ? 'pressed' : '')}
+              title="Bold"
+              style={{ fontWeight: 'bold' }}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setTextBold((v) => !v)}
+            >
+              B
+            </button>
+            <button
+              type="button"
+              className={'btn paint-fonts-biu ' + (textItalic ? 'pressed' : '')}
+              title="Italic"
+              style={{ fontStyle: 'italic' }}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setTextItalic((v) => !v)}
+            >
+              I
+            </button>
+            <button
+              type="button"
+              className={'btn paint-fonts-biu ' + (textUnderline ? 'pressed' : '')}
+              title="Underline"
+              style={{ textDecoration: 'underline' }}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setTextUnderline((v) => !v)}
+            >
+              U
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

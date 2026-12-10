@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { useOS } from '../os/OS.jsx';
 import { MenuBar, StatusBar } from '../os/widgets.jsx';
 import * as fs from '../os/fs.js';
@@ -27,14 +27,42 @@ function encodeWavBlob(samples, sampleRate) {
   return new Blob([dv], { type: 'audio/wav' });
 }
 
-export default function SoundRecorder({ win }) {
+function drawScopeGrid(g, w, h) {
+  g.fillStyle = '#020c04';
+  g.fillRect(0, 0, w, h);
+  g.strokeStyle = '#0b3b16';
+  g.lineWidth = 1;
+  g.beginPath();
+  for (let x = Math.floor(w / 8); x < w; x += Math.floor(w / 8)) {
+    g.moveTo(x + 0.5, 0);
+    g.lineTo(x + 0.5, h);
+  }
+  for (let y = Math.floor(h / 4); y < h; y += Math.floor(h / 4)) {
+    g.moveTo(0, y + 0.5);
+    g.lineTo(w, y + 0.5);
+  }
+  g.stroke();
+  g.strokeStyle = '#146626';
+  g.beginPath();
+  g.moveTo(0, h / 2 + 0.5);
+  g.lineTo(w, h / 2 + 0.5);
+  g.stroke();
+}
+
+function voiceNoteStamp() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `VoiceNote_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.wav`;
+}
+
+export default function SoundRecorder({ win, props }) {
   const os = useOS();
   const [samples, setSamples] = useState(null); // Float32Array
   const [rate, setRate] = useState(44100);
   const [recording, setRecording] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [posSec, setPosSec] = useState(0);
-  const [status, setStatus] = useState('Ready — click ● to record microphone, or File > Generate Retro Chime.');
+  const [status, setStatus] = useState('Ready — ● to record, or Save C:\\ for voice notes.');
   const canvasRef = useRef();
   const recRef = useRef(null);
   const playRef = useRef(null);
@@ -42,21 +70,18 @@ export default function SoundRecorder({ win }) {
 
   const durSec = samples ? samples.length / rate : 0;
 
+  // Render static/playback green oscilloscope waveform
   useEffect(() => {
+    if (recording) return; // live mic rAF loop owns the canvas while recording
     const cv = canvasRef.current;
     if (!cv) return;
     const g = cv.getContext('2d');
     const w = cv.width, h = cv.height;
-    g.fillStyle = '#000';
-    g.fillRect(0, 0, w, h);
-    g.strokeStyle = '#005000';
-    g.beginPath();
-    g.moveTo(0, h / 2);
-    g.lineTo(w, h / 2);
-    g.stroke();
+    drawScopeGrid(g, w, h);
 
     if (samples && samples.length) {
       g.strokeStyle = '#00ff66';
+      g.lineWidth = 1.5;
       g.beginPath();
       const step = Math.max(1, Math.floor(samples.length / w));
       for (let x = 0; x < w; x++) {
@@ -75,21 +100,16 @@ export default function SoundRecorder({ win }) {
       if (durSec > 0) {
         const px = Math.min(w - 1, Math.max(0, (posSec / durSec) * w));
         g.strokeStyle = '#ff3333';
+        g.lineWidth = 1;
         g.beginPath();
-        g.moveTo(px, 0);
-        g.lineTo(px, h);
+        g.moveTo(px + 0.5, 0);
+        g.lineTo(px + 0.5, h);
         g.stroke();
       }
     }
-  }, [samples, posSec, durSec]);
+  }, [samples, posSec, durSec, recording]);
 
-  useEffect(() => () => {
-    if (recRef.current) recRef.current.stop();
-    if (playRef.current) playRef.current.stop();
-    cancelAnimationFrame(rafRef.current);
-  }, []);
-
-  const stopAll = () => {
+  const stopAll = useCallback(() => {
     if (recRef.current) {
       recRef.current.stop();
       recRef.current = null;
@@ -101,7 +121,31 @@ export default function SoundRecorder({ win }) {
     cancelAnimationFrame(rafRef.current);
     setRecording(false);
     setPlaying(false);
-  };
+  }, []);
+
+  useEffect(() => () => stopAll(), [stopAll]);
+
+  // Open .wav file if passed from Explorer
+  useEffect(() => {
+    if (!props?.fileId) return;
+    const node = fs.get(props.fileId);
+    if (!node) return;
+    let dead = false;
+    (async () => {
+      try {
+        const ctx = audioCtx();
+        const buf = await ctx.decodeAudioData(await fs.toBlob(node).arrayBuffer());
+        if (dead) return;
+        setRate(buf.sampleRate);
+        setSamples(new Float32Array(buf.getChannelData(0)));
+        setPosSec(0);
+        setStatus(`Loaded ${fs.pathOf(node.id)} (${buf.duration.toFixed(2)}s).`);
+      } catch (e) {
+        if (!dead) os.msg({ icon: 'error', title: 'Sound Recorder', text: 'Cannot open audio: ' + e.message });
+      }
+    })();
+    return () => { dead = true; };
+  }, [props?.fileId, win.nonce, os]);
 
   const startRec = async () => {
     stopAll();
@@ -112,7 +156,14 @@ export default function SoundRecorder({ win }) {
       if (ctx.state === 'suspended') await ctx.resume();
 
       const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      const scopeData = new Float32Array(analyser.fftSize);
+
       const proc = ctx.createScriptProcessor(4096, 1, 1);
+      const muteGain = ctx.createGain();
+      muteGain.gain.value = 0;
+
       const chunks = [];
       let total = 0;
 
@@ -125,15 +176,62 @@ export default function SoundRecorder({ win }) {
         setPosSec(total / ctx.sampleRate);
       };
 
+      src.connect(analyser);
       src.connect(proc);
-      proc.connect(ctx.destination);
+      proc.connect(muteGain);
+      muteGain.connect(ctx.destination);
+
       setRecording(true);
       setRate(ctx.sampleRate);
-      setStatus('Recording microphone...');
+      setStatus('Recording live microphone...');
+
+      let liveActive = true;
+      const drawLiveScope = () => {
+        if (!liveActive) return;
+        const cv = canvasRef.current;
+        if (cv) {
+          analyser.getFloatTimeDomainData(scopeData);
+          const g = cv.getContext('2d');
+          const w = cv.width, h = cv.height;
+          drawScopeGrid(g, w, h);
+
+          // Rising zero-crossing trigger for steady oscilloscope wave
+          let startIdx = 0;
+          for (let i = 1; i < scopeData.length / 2; i++) {
+            if (scopeData[i - 1] < 0 && scopeData[i] >= 0) {
+              startIdx = i;
+              break;
+            }
+          }
+          const span = Math.min(scopeData.length - startIdx, 512);
+          g.strokeStyle = '#00ff66';
+          g.lineWidth = 1.6;
+          g.shadowColor = '#00ff66';
+          g.shadowBlur = 4;
+          g.beginPath();
+          for (let x = 0; x < w; x++) {
+            const idx = startIdx + Math.floor((x / w) * span);
+            const y = h / 2 - scopeData[idx] * (h * 0.45);
+            if (x === 0) g.moveTo(x, y);
+            else g.lineTo(x, y);
+          }
+          g.stroke();
+          g.shadowBlur = 0;
+        }
+        rafRef.current = requestAnimationFrame(drawLiveScope);
+      };
+      rafRef.current = requestAnimationFrame(drawLiveScope);
 
       recRef.current = {
         stop: () => {
-          try { proc.disconnect(); src.disconnect(); } catch { /* ignore */ }
+          liveActive = false;
+          cancelAnimationFrame(rafRef.current);
+          try {
+            proc.disconnect();
+            analyser.disconnect();
+            muteGain.disconnect();
+            src.disconnect();
+          } catch { /* ignore */ }
           stream.getTracks().forEach((t) => t.stop());
           const out = new Float32Array(total);
           let off = 0;
@@ -144,14 +242,14 @@ export default function SoundRecorder({ win }) {
           setSamples(out);
           setPosSec(0);
           setRecording(false);
-          setStatus(`Recorded ${(total / ctx.sampleRate).toFixed(2)}s WAV audio.`);
+          setStatus(`Recorded ${(total / ctx.sampleRate).toFixed(2)}s voice note.`);
         },
       };
     } catch (e) {
       os.msg({
         icon: 'warning',
         title: 'Sound Recorder',
-        text: `Microphone recording is unavailable: ${e.message}\n\nYou can also use File > Open WAV... or File > Generate Retro Chime.`,
+        text: `Microphone recording is unavailable: ${e.message}\n\nYou can also use File > Open Audio from PC... or click Chime.`,
       });
     }
   };
@@ -215,7 +313,7 @@ export default function SoundRecorder({ win }) {
     setRate(r);
     setSamples(out);
     setPosSec(0);
-    setStatus('Generated retro Win95 synth chime (1.40s).');
+    setStatus('Generated retro synth chime (1.40s).');
   };
 
   const applyEffect = (kind) => {
@@ -249,21 +347,39 @@ export default function SoundRecorder({ win }) {
     setPosSec(0);
   };
 
-  const saveToC = async () => {
+  const quickSaveRootC = () => {
+    if (!samples?.length) return;
+    const filename = voiceNoteStamp();
+    const blob = encodeWavBlob(samples, rate);
+    fs.create({ name: filename, parent: fs.ROOT, data: blob, mime: 'audio/wav' });
+    setStatus(`Saved C:\\${filename}`);
+  };
+
+  const saveVoiceNotePromptC = async () => {
+    if (!samples?.length) return;
+    const name = await os.prompt({ title: 'Save Voice Note to C:\\', label: 'Filename on C:\\:', value: voiceNoteStamp() });
+    if (!name) return;
+    const finalName = /\.wav$/i.test(name) ? name : `${name}.wav`;
+    const blob = encodeWavBlob(samples, rate);
+    fs.create({ name: finalName, parent: fs.ROOT, data: blob, mime: 'audio/wav' });
+    setStatus(`Saved C:\\${finalName}`);
+  };
+
+  const saveToMediaFolder = async () => {
     if (!samples?.length) return;
     const name = await os.prompt({ title: 'Save WAV to C:\\Windows\\Media', label: 'Filename:', value: 'Recording.wav' });
     if (!name) return;
     const finalName = /\.wav$/i.test(name) ? name : `${name}.wav`;
     const blob = encodeWavBlob(samples, rate);
     fs.create({ name: finalName, parent: 'media', data: blob, mime: 'audio/wav' });
-    setStatus(`Saved ${finalName} to C:\\Windows\\Media.`);
+    setStatus(`Saved C:\\Windows\\Media\\${finalName}`);
   };
 
   const saveToPC = async () => {
     if (!samples?.length) return;
     const blob = encodeWavBlob(samples, rate);
-    await saveLocalFile({ blob, suggestedName: 'Sound.wav', description: 'WAV Audio File', ext: '.wav' });
-    setStatus('Saved Sound.wav to local PC.');
+    await saveLocalFile({ blob, suggestedName: voiceNoteStamp(), description: 'WAV Audio File', ext: '.wav' });
+    setStatus('Saved WAV voice note to local PC.');
   };
 
   const openWavFromPC = async () => {
@@ -272,9 +388,8 @@ export default function SoundRecorder({ win }) {
     try {
       const ctx = audioCtx();
       const buf = await ctx.decodeAudioData(await picked.file.arrayBuffer());
-      const ch = buf.getChannelData(0);
       setRate(buf.sampleRate);
-      setSamples(new Float32Array(ch));
+      setSamples(new Float32Array(buf.getChannelData(0)));
       setPosSec(0);
       setStatus(`Loaded ${picked.name} (${buf.duration.toFixed(2)}s).`);
     } catch (e) {
@@ -290,7 +405,8 @@ export default function SoundRecorder({ win }) {
           { label: '&Open Audio from PC...', onClick: openWavFromPC },
           { label: '&Generate Retro Chime', onClick: generateChime },
           { sep: true },
-          { label: '&Save to C:\\Windows\\Media...', disabled: !samples?.length, onClick: saveToC },
+          { label: '&Save Voice Note to C:\\...', disabled: !samples?.length, onClick: saveVoiceNotePromptC },
+          { label: 'Save to C:\\Windows\\&Media...', disabled: !samples?.length, onClick: saveToMediaFolder },
           { label: 'Save .WAV to &Local PC...', disabled: !samples?.length, onClick: saveToPC },
           { sep: true },
           { label: 'E&xit', onClick: () => os.close(win.id) },
@@ -310,7 +426,7 @@ export default function SoundRecorder({ win }) {
             <small>Position:</small>
             <b style={{ fontVariantNumeric: 'tabular-nums' }}>{posSec.toFixed(2)}s</b>
           </div>
-          <canvas ref={canvasRef} width="220" height="52" className="sunken sr-wave" />
+          <canvas ref={canvasRef} width="220" height="54" className="sunken sr-wave" />
           <div className="sr-box sunken">
             <small>Length:</small>
             <b style={{ fontVariantNumeric: 'tabular-nums' }}>{durSec.toFixed(2)}s</b>
@@ -335,6 +451,9 @@ export default function SoundRecorder({ win }) {
           <button className="btn" disabled={!samples?.length || recording} onClick={() => setPosSec(durSec)} title="Seek to end">▶|</button>
           <button className={'btn ' + (recording ? 'pressed' : '')} onClick={recording ? stopAll : startRec} title="Record microphone" style={{ color: '#c00000', fontWeight: 'bold' }}>
             {recording ? '● REC' : '●'}
+          </button>
+          <button className="btn" disabled={!samples?.length || recording} onClick={quickSaveRootC} title="Save voice note directly to C:\">
+            Save C:\
           </button>
           <button className="btn" onClick={generateChime} title="Generate synth chime">Chime</button>
         </div>

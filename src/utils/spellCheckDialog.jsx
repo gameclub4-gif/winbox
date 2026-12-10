@@ -147,8 +147,19 @@ export default function SpellCheckDialog({
     syncIssueSelection(next);
   };
 
+  const isSpanCurrent = (m) => {
+    if (!m) return false;
+    const text = getScopeText();
+    return text.slice(m.offset, m.offset + m.length) === m.word;
+  };
+
   const acceptOnce = async () => {
     if (!cur) return;
+    if (!isSpanCurrent(cur)) {
+      setApiWarning('Document was edited — refreshed issues cleanly.');
+      runCheck(lang, !!greeklishWarn);
+      return;
+    }
     const replacement = changeTo;
     const diff = replacement.length - cur.length;
     const curEnd = cur.offset + cur.length;
@@ -169,6 +180,11 @@ export default function SpellCheckDialog({
     const replacement = changeTo;
     const targetWord = cur.word;
     const matching = issues.filter((m) => m.word === targetWord);
+    if (matching.some((m) => !isSpanCurrent(m))) {
+      setApiWarning('Document was edited — refreshed issues cleanly.');
+      runCheck(lang, !!greeklishWarn);
+      return;
+    }
     let remaining = issues.filter((m) => m.word !== targetWord);
 
     const sorted = [...matching].sort((a, b) => b.offset - a.offset);
@@ -193,6 +209,11 @@ export default function SpellCheckDialog({
 
   const fixAllLocal = () => {
     if (!localFixable.length) return;
+    if (localFixable.some((m) => !isSpanCurrent(m))) {
+      setApiWarning('Document was edited — refreshed issues cleanly.');
+      runCheck(lang, !!greeklishWarn);
+      return;
+    }
     const localSet = new Set(localFixable);
     let remaining = issues.filter((m) => !localSet.has(m));
     const sorted = [...localFixable].sort((a, b) => b.offset - a.offset);
@@ -302,11 +323,14 @@ export default function SpellCheckDialog({
   const savedApiUnits = (sourceCounts.cachedHits || 0) + (sourceCounts.knownSkipped || 0);
 
   return (
-    <Dialog title="Spelling and grammar v2" onClose={closeCleanly} width={472}>
+    <Dialog title="Spelling and grammar v2" modeless onClose={closeCleanly} width={472}>
       <div
         className="wp-spell-dlg"
         onKeyDown={(e) => {
-          if (e.key === 'Escape') closeCleanly();
+          if (e.key === 'Escape') {
+            e.stopPropagation();
+            closeCleanly();
+          }
         }}
       >
         <div className="wp-spell-top">
@@ -475,8 +499,16 @@ export default function SpellCheckDialog({
                 <span className="wp-spell-msg" title={cur.message}>{cur.message}</span>
               </div>
 
-              <label className="wp-spell-lbl">Not in dictionary / Flagged:</label>
-              <input className="field wp-spell-flagged" readOnly value={cur.word} />
+              <label className="wp-spell-lbl">Not in dictionary / Flagged (click to locate in doc):</label>
+              <input
+                className="field wp-spell-flagged"
+                readOnly
+                value={cur.word}
+                title="Click to highlight & locate this word in the document"
+                onClick={() => {
+                  if (isSpanCurrent(cur)) onHighlightSpan(cur.offset, cur.length);
+                }}
+              />
 
               <label className="wp-spell-lbl" htmlFor="wp-spell-change">Change to:</label>
               <input

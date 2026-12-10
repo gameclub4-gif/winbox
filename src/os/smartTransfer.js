@@ -9,10 +9,10 @@ const STORE = 'transfers';
 const MAX_HISTORY = 24;
 
 export const APP_NAMES = {
-  browser: 'Internet Explorer',
-  wordpad: 'WordPad',
-  notepad: 'Notepad',
-  paint: 'Paint',
+  browser: 'WinBox Explorer',
+  wordpad: 'WinBox Pad',
+  notepad: 'WinBox Notes',
+  paint: 'WinBox Paint',
   dosgames: 'DOSBox & Retro',
 };
 

@@ -113,7 +113,7 @@ export default function MediaPlayer({ win, props }) {
   }, [win.nonce]); // eslint-disable-line
 
   useEffect(() => () => { urls.current.forEach((u) => URL.revokeObjectURL(u)); cancelAnimationFrame(raf.current); }, []);
-  useEffect(() => { os.setTitle(win.id, cur ? `${cur.name} - ${winampSkin ? 'Winamp 95' : 'Media Player'}` : (winampSkin ? 'Winamp 95 Skin' : 'Media Player')); }, [cur, win.id, os, winampSkin]);
+  useEffect(() => { os.setTitle(win.id, cur ? `${cur.name} - ${winampSkin ? 'Winamp 95' : 'WinBox Player'}` : (winampSkin ? 'Winamp 95 Skin' : 'WinBox Player')); }, [cur, win.id, os, winampSkin]);
   useEffect(() => { if (v.current) { v.current.volume = vol; v.current.muted = muted; } }, [vol, muted, cur]);
 
   const wire = () => {
@@ -174,7 +174,7 @@ export default function MediaPlayer({ win, props }) {
   const toggle = () => {
     const el = v.current; if (!el || !cur) return openFile();
     wire(); audioCtx();
-    if (el.paused) el.play().catch((e) => os.msg({ icon: 'error', title: 'Media Player', text: 'Cannot play this file: ' + e.message })); else el.pause();
+    if (el.paused) el.play().catch((e) => os.msg({ icon: 'error', title: 'WinBox Player', text: 'Cannot play this file: ' + e.message })); else el.pause();
   };
   const stop = () => { const el = v.current; if (el) { el.pause(); el.currentTime = 0; setTime(0); } };
   const go = (i) => { if (i >= 0 && i < list.length) setIdx(i); };
@@ -291,9 +291,9 @@ export default function MediaPlayer({ win, props }) {
     try {
       const n = await fs.importFile(cur.file, 'media');
       setList((l) => l.map((it) => (it.id === cur.id ? { ...it, fsId: n.id, name: n.name } : it)));
-      os.msg({ icon: 'info', title: 'Media Player', text: `Saved "${n.name}" to C:\\Windows\\Media for offline replay.` });
+      os.msg({ icon: 'info', title: 'WinBox Player', text: `Saved "${n.name}" to C:\\Windows\\Media for offline replay.` });
     } catch (e) {
-      os.msg({ icon: 'error', title: 'Media Player', text: e.message });
+      os.msg({ icon: 'error', title: 'WinBox Player', text: e.message });
     }
   };
 
@@ -309,7 +309,7 @@ export default function MediaPlayer({ win, props }) {
           urls.current.push(u);
           setList((l) => l.map((it) => (it.id === cur.id ? { ...it, file: f, url: u, video: f.type?.startsWith('video/') || VIDEO.includes(fs.ext(it.name)) } : it)));
         } catch (e) {
-          if (!cancelled) os.msg({ icon: 'error', title: 'Media Player', text: `Could not open "${cur.name}": ${e.message}` });
+          if (!cancelled) os.msg({ icon: 'error', title: 'WinBox Player', text: `Could not open "${cur.name}": ${e.message}` });
         }
         return;
       }
@@ -363,7 +363,11 @@ export default function MediaPlayer({ win, props }) {
     ] },
     { label: '&Play', items: [{ label: '&Play/Pause', onClick: toggle }, { label: '&Stop', onClick: stop }, { label: '&Repeat', checked: loop, onClick: () => setLoop(!loop) }, { label: '&Mute', checked: muted, onClick: () => setMuted(!muted) }] },
     { label: '&Sounds', items: sounds.length ? sounds.map((n) => ({ label: n.name, onClick: () => addFsNode(n, true) })) : [{ label: '(none)', disabled: true }] },
-    { label: '&Help', items: [{ label: '&Help Topics', onClick: () => os.open('help') }] },
+    { label: '&Help', items: [
+      { label: '&Help Topics', onClick: () => os.open('help') },
+      { sep: true },
+      { label: '&About WinBox Player', onClick: () => os.msg({ icon: 'info', title: 'About WinBox Player', text: 'WinBox Player\nWinBox Player Retro Nostalgia\nPlays audio and video files with M3U playlists, 5-Band Equalizer, and Winamp 95 compact skin.' }) },
+    ] },
   ];
 
   const bands = tools?.EQ_BANDS || EQ_FREQS.map((hz) => ({ hz, label: hz >= 1000 ? (hz / 1000).toFixed(1) + 'k' : String(hz) }));
@@ -387,7 +391,7 @@ export default function MediaPlayer({ win, props }) {
           <video ref={v} className={winampSkin ? 'wa-video' : 'mp-video'} style={{ display: cur?.video ? 'block' : 'none' }} src={cur?.url} playsInline
             onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onTimeUpdate={(e) => setTime(e.target.currentTime)}
             onLoadedMetadata={(e) => setDur(e.target.duration)} onEnded={ended}
-            onError={() => cur && os.msg({ icon: 'error', title: 'Media Player', text: `Cannot play "${cur.name}". The file may be damaged or use a format your browser does not support.` })} />
+            onError={() => cur && os.msg({ icon: 'error', title: 'WinBox Player', text: `Cannot play "${cur.name}". The file may be damaged or use a format your browser does not support.` })} />
           {!cur?.video && <canvas ref={canvas} width={winampSkin ? 320 : 400} height={winampSkin ? 44 : 120} className={winampSkin ? 'wa-vis' : 'mp-vis'} />}
           {!winampSkin && !cur && <div className="mp-hint">Drop audio, video, or .M3U here, or click PC Open...</div>}
         </div>
@@ -405,7 +409,7 @@ export default function MediaPlayer({ win, props }) {
               <button className={'wa-btn ' + (loop ? 'on' : '')} onClick={() => setLoop(!loop)} title="Repeat">REP</button>
               <button className={'wa-btn ' + (showEq ? 'on' : '')} onClick={() => setShowEq((x) => !x)} title="5-Band Equalizer">EQ</button>
               <button className={'wa-btn ' + (showList ? 'on' : '')} onClick={() => setShowList((x) => !x)} title="Playlist">PL</button>
-              <button className="wa-btn" onClick={() => setWinampSkin(false)} title="Switch to Windows 95 skin">W95</button>
+              <button className="wa-btn" onClick={() => setWinampSkin(false)} title="Switch to WinBox 95 skin">W95</button>
             </div>
           ) : (
             <div className="mp-row">

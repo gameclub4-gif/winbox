@@ -137,8 +137,42 @@ const ICONS = {
     <path d="M4 19h4v2H4zM9 19h14v2H9zM24 19h4v2h-4z" fill={W} />
     <path d="M4 13h3M8 13h3M12 13h3M16 13h3M20 13h3M24 13h4M9 21h14" stroke={G} />
   </>,
+  magnifier: <>
+    <rect x="3" y="4" width="18" height="14" fill={W} stroke={S} />
+    <rect x="4" y="5" width="16" height="3" fill={B} />
+    <path d="M6 11h6v2H6zM6 14h4v2H6z" fill={T} />
+    <circle cx="18" cy="16" r="8" fill="#d0f0ff" stroke={S} strokeWidth="2" />
+    <path d="M14 13a5 5 0 0 1 6-1" stroke={W} strokeWidth="1.5" fill="none" />
+    <path d="M23.5 21.5L29 27l-2 2-5.5-5.5z" fill="#a05000" stroke={S} />
+  </>,
+  assistant: <>
+    <path d="M10 27V11c0-6.5 12-6.5 12 0v14c0 4.2-7.5 4.2-7.5 0V12.5c0-3 4.2-3 4.2 0v10.5" fill="none" stroke="#666666" strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M10 27V11c0-6.5 12-6.5 12 0v14c0 4.2-7.5 4.2-7.5 0V12.5c0-3 4.2-3 4.2 0v10.5" fill="none" stroke="#e4e4e4" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M10 27V11c0-6.5 12-6.5 12 0v14c0 4.2-7.5 4.2-7.5 0V12.5c0-3 4.2-3 4.2 0v10.5" fill="none" stroke="#ffffff" strokeWidth="0.9" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M10.5 6.8c1.8-1.4 3.4-1.3 4.5 0M17.2 6.5c1.5-1.3 3.2-1.2 4.5.3" fill="none" stroke={S} strokeWidth="1.2" strokeLinecap="round" />
+    <ellipse cx="13" cy="11.2" rx="2.5" ry="3.2" fill={W} stroke={S} strokeWidth="1" />
+    <ellipse cx="19" cy="11.2" rx="2.5" ry="3.2" fill={W} stroke={S} strokeWidth="1" />
+    <ellipse cx="13.6" cy="11.3" rx="1.2" ry="1.8" fill={S} />
+    <ellipse cx="18.4" cy="11.3" rx="1.2" ry="1.8" fill={S} />
+    <circle cx="14" cy="10.4" r="0.5" fill={W} />
+    <circle cx="18.8" cy="10.4" r="0.5" fill={W} />
+  </>,
 };
 export default function Icon({ name, size = 32, style, className }) {
+  if (name === 'winzip') {
+    return (
+      <img
+        src="/assets/winzip/zz.png"
+        width={size}
+        height={size}
+        alt=""
+        draggable={false}
+        style={{ flex: 'none', objectFit: 'contain', ...style }}
+        className={className}
+        aria-hidden="true"
+      />
+    );
+  }
   const body = ICONS[name] || ICONS.file;
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" shapeRendering="crispEdges" style={{ flex: 'none', ...style }} className={className} aria-hidden="true">
@@ -156,6 +190,7 @@ export function iconForFile(n) {
   if (['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'].includes(e)) return 'image';
   if (['wav', 'mp3', 'ogg', 'm4a', 'flac', 'aac'].includes(e)) return 'audio';
   if (['mp4', 'webm', 'mov', 'ogv', 'mkv'].includes(e)) return 'video';
+  if (['gz', 'gzip', 'tgz', 'tar', 'zz'].includes(e)) return 'winzip';
   if (['zip', '7z', 'jsdos'].includes(e)) return 'zip';
   if (['img', 'ima', 'vfd', 'iso', 'cue', 'bin', 'adf', 'ipf', 'dms', 'lha', 'hdf', 'dsk', 'sna', 'cdt', 'voc', 'd64', 'd71', 'd81', 't64', 'prg', 'crt', 'tap', 'tzx', 'z80', 'trd', 'scl', 'st', 'msa', 'stx', 'dim', 'sts', 'nes', 'fds', 'unif', 'unf', 'sfc', 'smc', 'fig', 'swc', 'md', 'gen', 'smd', '32x', 'sms', 'gg', 'sg', 'pce', 'ccd', 'gb', 'gbc', 'gba', 'fbf', 'neo', 'hfv', 'toast', 'sit', 'hqx'].includes(e)) return 'dosgames';
   if (['exe', 'com'].includes(e)) return 'exe';

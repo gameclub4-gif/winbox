@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react';
 import { useOS } from '../os/OS.jsx';
 import { MenuBar, StatusBar, Dialog } from '../os/widgets.jsx';
 import * as fs from '../os/fs.js';
@@ -7,7 +7,10 @@ import { rtfToHtml, htmlToRtf, sanitizeHtmlForEditor, wrapStandaloneHtml } from 
 import * as SmartTransfer from '../os/smartTransfer.js';
 import { pickImageDialog, receiveConflictDialog, openTransferHistoryDialog } from '../os/smartTransferUI.jsx';
 import { useVoiceDictation, VOICE_LANGUAGES, formatDictatedChunk } from '../utils/voiceDictation.js';
-import SpellCheckDialog from '../utils/spellCheckDialog.jsx';
+import { registerWordAssistantTarget, notifyWordAssistantChange } from '../os/wordAssistantBridge.js';
+
+const SpellCheckDialog = lazy(() => import('../utils/spellCheckDialog.jsx'));
+const SpellBrowserDialog = lazy(() => import('../utils/spellBrowserDialog.jsx'));
 
 let _wpSpellModsPromise = null;
 function loadWordPadSpellMods() {
@@ -25,14 +28,18 @@ function syncGlobalSpellHighlights() {
   if (typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight === 'undefined') return;
   const errRanges = [];
   const localRanges = [];
+  const activeRanges = [];
   for (const entry of _spellHighlightRegistry.values()) {
     if (entry.err?.length) errRanges.push(...entry.err);
     if (entry.local?.length) localRanges.push(...entry.local);
+    if (entry.active) activeRanges.push(entry.active);
   }
   if (errRanges.length) CSS.highlights.set('wp-spell-err', new Highlight(...errRanges));
   else CSS.highlights.delete('wp-spell-err');
   if (localRanges.length) CSS.highlights.set('wp-spell-local', new Highlight(...localRanges));
   else CSS.highlights.delete('wp-spell-local');
+  if (activeRanges.length) CSS.highlights.set('wp-spell-active', new Highlight(...activeRanges));
+  else CSS.highlights.delete('wp-spell-active');
 }
 
 const FONTS = ['Arial', 'Times New Roman', 'Courier New', 'Georgia', 'Tahoma', 'Verdana'];
@@ -480,6 +487,17 @@ function WpIcon({ name, color = '#000000', bgColor = '#ffff00' }) {
           <path d="M3 10.8l2.5 2.4L12.8 8l1.2 1.1-8.5 6.1L1.8 11.9z" fill="#0000c0" />
         </svg>
       );
+    case 'spell-browser':
+      return (
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+          <circle cx="7.5" cy="7.5" r="5.5" fill="#00a8a8" stroke="#000080" strokeWidth="1" />
+          <ellipse cx="7.5" cy="7.5" rx="2.6" ry="5.5" fill="none" stroke="#004080" strokeWidth="0.9" />
+          <path d="M2.5 5.8h10M2.5 9.2h10" stroke="#004080" strokeWidth="0.9" />
+          <path d="M5.5 3.3h2.2v1.6H5.5zm3 4.5h2.2v1.9H8.5z" fill="#00a000" />
+          <circle cx="12.2" cy="12.2" r="3.3" fill="#059669" stroke="#fff" strokeWidth="0.8" />
+          <path d="M10.7 12.3l1 1 2.1-2.1" fill="none" stroke="#fff" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
     default:
       return null;
   }
@@ -662,12 +680,41 @@ export default function WordPad({ win, props, active }) {
   const [liveSpellOn, setLiveSpellOn] = useState(() => {
     try { return localStorage.getItem('win95.wordpad.autoSpell.v1') !== '0'; } catch { return true; }
   });
+  const [spellDlgSession, setSpellDlgSession] = useState(null);
+  const [showBrowserSpellPop, setShowBrowserSpellPop] = useState(false);
+  const [browserSpellOn, setBrowserSpellOn] = useState(false);
+  const [browserSpellLang, setBrowserSpellLang] = useState(() => {
+    try { return localStorage.getItem('win95.wordpad.browserSpellLang.v1') || 'auto'; } catch { return 'auto'; }
+  });
+  const browserSpellUserOffRef = useRef(false);
   const spellMatchesRef = useRef([]);
   const spellModsRef = useRef(null);
   const spellTimersRef = useRef({ local: 0, api: 0, abort: null });
   const st = useRef({});
   st.current = { fileId, localFile, format, dirty };
   const lastFind = useRef('');
+
+  const focusDocCleanly = useCallback(() => {
+    const el = ed.current;
+    if (!el) return;
+    requestAnimationFrame(() => {
+      try {
+        el.focus({ preventScroll: true });
+      } catch {
+        el.focus();
+      }
+    });
+  }, []);
+
+  const paintActiveSpellHighlight = useCallback((range) => {
+    const prev = _spellHighlightRegistry.get(win.id) || { err: [], local: [], active: null };
+    if (!range && !prev.err?.length && !prev.local?.length) {
+      _spellHighlightRegistry.delete(win.id);
+    } else {
+      _spellHighlightRegistry.set(win.id, { ...prev, active: range || null });
+    }
+    syncGlobalSpellHighlights();
+  }, [win.id]);
 
   const toggleAutoSpell = useCallback(() => {
     setLiveSpellOn((prev) => {
@@ -680,15 +727,19 @@ export default function WordPad({ win, props, active }) {
   const paintSpellHighlights = useCallback((matches) => {
     const list = Array.isArray(matches) ? matches : [];
     spellMatchesRef.current = list;
+    const prev = _spellHighlightRegistry.get(win.id);
+    const activeRange = prev?.active || null;
     const el = ed.current;
     if (!el || !list.length || typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight === 'undefined') {
-      _spellHighlightRegistry.delete(win.id);
+      if (activeRange) _spellHighlightRegistry.set(win.id, { err: [], local: [], active: activeRange });
+      else _spellHighlightRegistry.delete(win.id);
       syncGlobalSpellHighlights();
       return;
     }
     const { segs, full } = collectTextSegments(el);
     if (!segs.length) {
-      _spellHighlightRegistry.delete(win.id);
+      if (activeRange) _spellHighlightRegistry.set(win.id, { err: [], local: [], active: activeRange });
+      else _spellHighlightRegistry.delete(win.id);
       syncGlobalSpellHighlights();
       return;
     }
@@ -708,7 +759,7 @@ export default function WordPad({ win, props, active }) {
         else err.push(r);
       } catch { /* ignore */ }
     }
-    _spellHighlightRegistry.set(win.id, { err, local });
+    _spellHighlightRegistry.set(win.id, { err, local, active: activeRange });
     syncGlobalSpellHighlights();
   }, [win.id]);
 
@@ -719,8 +770,8 @@ export default function WordPad({ win, props, active }) {
     t.abort?.abort();
     t.abort = null;
 
-    if (!liveSpellOn) {
-      if (spellMatchesRef.current.length || _spellHighlightRegistry.has(win.id)) {
+    if (!liveSpellOn || browserSpellOn) {
+      if (spellMatchesRef.current.length || _spellHighlightRegistry.get(win.id)?.err?.length || _spellHighlightRegistry.get(win.id)?.local?.length) {
         paintSpellHighlights([]);
       }
       return;
@@ -758,10 +809,10 @@ export default function WordPad({ win, props, active }) {
       t.abort = ctrl;
       runCheckPass(false, ctrl.signal);
     }, apiDelay);
-  }, [liveSpellOn, paintSpellHighlights, win.id]);
+  }, [liveSpellOn, browserSpellOn, paintSpellHighlights, win.id]);
 
   useEffect(() => {
-    if (liveSpellOn) {
+    if (liveSpellOn && !browserSpellOn) {
       scheduleLiveSpellCheck(250, 1100);
     } else {
       const t = spellTimersRef.current;
@@ -771,7 +822,15 @@ export default function WordPad({ win, props, active }) {
       t.abort = null;
       paintSpellHighlights([]);
     }
-  }, [liveSpellOn, scheduleLiveSpellCheck, paintSpellHighlights]);
+  }, [liveSpellOn, browserSpellOn, scheduleLiveSpellCheck, paintSpellHighlights]);
+
+  useEffect(() => {
+    const el = ed.current;
+    if (!el) return;
+    el.spellcheck = browserSpellOn;
+    if (browserSpellLang === 'auto') el.removeAttribute('lang');
+    else el.setAttribute('lang', browserSpellLang);
+  }, [browserSpellOn, browserSpellLang]);
 
   useEffect(() => {
     const t = spellTimersRef.current;
@@ -933,6 +992,7 @@ export default function WordPad({ win, props, active }) {
   const updateWordCount = () => {
     const txt = ed.current?.innerText?.trim() || '';
     setWordCount(txt ? txt.split(/\s+/).length : 0);
+    notifyWordAssistantChange(win.id);
   };
 
   const getTargetBlocks = () => {
@@ -1049,6 +1109,7 @@ export default function WordPad({ win, props, active }) {
     if (ed.current.contains(rng.commonAncestorContainer)) {
       savedRange.current = rng.cloneRange();
       syncFromCaret();
+      notifyWordAssistantChange(win.id);
     }
   };
 
@@ -1320,7 +1381,7 @@ export default function WordPad({ win, props, active }) {
 
   const voice = useVoiceDictation({
     onResult: insertDictatedText,
-    onError: (msg) => os.msg({ icon: 'warning', title: 'WordPad Voice Dictation', text: msg }),
+    onError: (msg) => os.msg({ icon: 'warning', title: 'WinBox Pad Voice Dictation', text: msg }),
     getContextText: getContextBeforeCaret,
   });
 
@@ -1424,7 +1485,7 @@ export default function WordPad({ win, props, active }) {
       });
     } else if (props.fileId) {
       const n = fs.get(props.fileId);
-      if (n) loadFromBlob(fs.toBlob(n), n.name).catch((e) => os.msg({ icon: 'error', title: 'WordPad', text: e.message }));
+      if (n) loadFromBlob(fs.toBlob(n), n.name).catch((e) => os.msg({ icon: 'error', title: 'WinBox Pad', text: e.message }));
     }
   }, [win.nonce]); // eslint-disable-line
 
@@ -1440,7 +1501,7 @@ export default function WordPad({ win, props, active }) {
 
   useEffect(() => {
     const nm = fileId ? fs.get(fileId)?.name : localFile ? localFile.name : 'Document';
-    const appTitle = skinMode === 'word95' ? 'Microsoft Word' : 'WordPad';
+    const appTitle = skinMode === 'word95' ? 'WinBox Word' : 'WinBox Pad';
     os.setTitle(win.id, `${nm || 'Document'}${dirty ? '*' : ''} - ${appTitle}`, skinMode === 'word95' ? 'word95' : 'wordpad');
   }, [fileId, localFile, dirty, skinMode, win.id, os]);
 
@@ -1488,12 +1549,12 @@ export default function WordPad({ win, props, active }) {
       setDirty(false);
       os.msg({
         icon: 'info',
-        title: 'WordPad HTML Package Saved',
+        title: 'WinBox Pad HTML Package Saved',
         text: `Saved "${res.name}" with index.html and ${imageCount} image(s) inside images/.`,
       });
       return true;
     } catch (e) {
-      os.msg({ icon: 'error', title: 'WordPad', text: 'Could not save HTML ZIP package: ' + e.message });
+      os.msg({ icon: 'error', title: 'WinBox Pad', text: 'Could not save HTML ZIP package: ' + e.message });
       return false;
     }
   };
@@ -1520,7 +1581,7 @@ export default function WordPad({ win, props, active }) {
       setDirty(false);
       return true;
     } catch (e) {
-      os.msg({ icon: 'error', title: 'WordPad', text: e.message });
+      os.msg({ icon: 'error', title: 'WinBox Pad', text: e.message });
       return false;
     }
   };
@@ -1552,7 +1613,7 @@ export default function WordPad({ win, props, active }) {
       st.current.localFile = nextLocal;
       return true;
     } catch (e) {
-      os.msg({ icon: 'error', title: 'WordPad', text: 'Could not export .docx: ' + e.message });
+      os.msg({ icon: 'error', title: 'WinBox Pad', text: 'Could not export .docx: ' + e.message });
       return false;
     }
   };
@@ -1590,7 +1651,7 @@ export default function WordPad({ win, props, active }) {
       st.current.dirty = false; st.current.fileId = node.id; st.current.localFile = null;
       return true;
     } catch (e) {
-      os.msg({ icon: 'error', title: 'WordPad', text: 'Could not save .docx to C:: ' + e.message });
+      os.msg({ icon: 'error', title: 'WinBox Pad', text: 'Could not save .docx to C:: ' + e.message });
       return false;
     }
   };
@@ -1622,7 +1683,7 @@ export default function WordPad({ win, props, active }) {
       st.current.localFile = nextLocal;
       return true;
     } catch (e) {
-      os.msg({ icon: 'error', title: 'WordPad', text: 'Could not export .odt: ' + e.message });
+      os.msg({ icon: 'error', title: 'WinBox Pad', text: 'Could not export .odt: ' + e.message });
       return false;
     }
   };
@@ -1660,7 +1721,7 @@ export default function WordPad({ win, props, active }) {
       st.current.dirty = false; st.current.fileId = node.id; st.current.localFile = null;
       return true;
     } catch (e) {
-      os.msg({ icon: 'error', title: 'WordPad', text: 'Could not save .odt to C:: ' + e.message });
+      os.msg({ icon: 'error', title: 'WinBox Pad', text: 'Could not save .odt to C:: ' + e.message });
       return false;
     }
   };
@@ -1720,7 +1781,7 @@ export default function WordPad({ win, props, active }) {
         setFormat(chosenFmt);
       }
     } catch (e) {
-      os.msg({ icon: 'error', title: 'WordPad', text: e.message });
+      os.msg({ icon: 'error', title: 'WinBox Pad', text: e.message });
       return false;
     }
     setFileId(id); setLocalFile(null); setDirty(false);
@@ -1780,7 +1841,7 @@ export default function WordPad({ win, props, active }) {
       st.current.localFile = nextLocal;
       return true;
     } catch (e) {
-      os.msg({ icon: 'error', title: 'WordPad', text: 'Could not save to computer: ' + e.message });
+      os.msg({ icon: 'error', title: 'WinBox Pad', text: 'Could not save to computer: ' + e.message });
       return false;
     }
   };
@@ -1794,7 +1855,7 @@ export default function WordPad({ win, props, active }) {
     if (!st.current.dirty) return true;
     const nm = st.current.fileId ? fs.get(st.current.fileId)?.name : st.current.localFile?.name || 'Document';
     const r = await os.msg({
-      title: 'WordPad',
+      title: 'WinBox Pad',
       icon: 'question',
       text: `Save changes to ${nm}?`,
       buttons: ['Yes', 'No', 'Cancel'],
@@ -1831,7 +1892,7 @@ export default function WordPad({ win, props, active }) {
         setFileId(n.id);
         setLocalFile(null);
       } catch (e) {
-        os.msg({ icon: 'error', title: 'WordPad', text: e.message });
+        os.msg({ icon: 'error', title: 'WinBox Pad', text: e.message });
       }
     }
   };
@@ -1845,7 +1906,7 @@ export default function WordPad({ win, props, active }) {
       setFileId(null);
       setLocalFile({ name: picked.name, handle: picked.handle || null });
     } catch (e) {
-      os.msg({ icon: 'error', title: 'WordPad', text: 'Cannot read file: ' + e.message });
+      os.msg({ icon: 'error', title: 'WinBox Pad', text: 'Cannot read file: ' + e.message });
     }
   };
 
@@ -1859,7 +1920,7 @@ export default function WordPad({ win, props, active }) {
       setFileId(null);
       setLocalFile({ name: f.name, handle: null });
     } catch (err) {
-      os.msg({ icon: 'error', title: 'WordPad', text: err.message });
+      os.msg({ icon: 'error', title: 'WinBox Pad', text: err.message });
     }
   };
 
@@ -2145,6 +2206,7 @@ export default function WordPad({ win, props, active }) {
       r.setStart(p1.node, p1.offset);
       r.setEnd(p2.node, p2.offset);
       savedRange.current = r.cloneRange();
+      paintActiveSpellHighlight(r);
       try {
         const curSel = window.getSelection();
         curSel?.removeAllRanges();
@@ -2180,20 +2242,29 @@ export default function WordPad({ win, props, active }) {
       syncOverlays();
     };
 
-    os.dialog((done) => (
-      <SpellCheckDialog
-        scopeMode={scopeMode}
-        getScopeText={getScopeText}
-        onHighlightSpan={highlightScopeSpan}
-        onReplaceSpan={replaceScopeSpan}
-        onDictChange={() => scheduleLiveSpellCheck(60, 800)}
-        onClose={() => {
-          done();
-          restoreSelection();
-          scheduleLiveSpellCheck(60, 800);
-        }}
-      />
-    ));
+    setShowBrowserSpellPop(false);
+    setSpellDlgSession({
+      key: Date.now(),
+      scopeMode,
+      getScopeText,
+      onHighlightSpan: highlightScopeSpan,
+      onReplaceSpan: replaceScopeSpan,
+    });
+  };
+
+  const toggleBrowserSpellPop = () => {
+    setShowBrowserSpellPop((prev) => {
+      const next = !prev;
+      if (next) {
+        setSpellDlgSession(null);
+        paintActiveSpellHighlight(null);
+        if (!browserSpellOn && !browserSpellUserOffRef.current) {
+          setBrowserSpellOn(true);
+        }
+        focusDocCleanly();
+      }
+      return next;
+    });
   };
 
   const replaceAbsSpan = (absOffset, relLength, replacement) => {
@@ -2283,7 +2354,7 @@ export default function WordPad({ win, props, active }) {
     lastFind.current = q;
     const res = findNextInEditor(q, false);
     if (!res.found) {
-      os.msg({ icon: 'info', title: 'WordPad', text: `WordPad has finished searching the document.\n"${q}" was not found.` });
+      os.msg({ icon: 'info', title: skinMode === 'word95' ? 'WinBox Word' : 'WinBox Pad', text: `${skinMode === 'word95' ? 'WinBox Word' : 'WinBox Pad'} has finished searching the document.\n"${q}" was not found.` });
     } else {
       restoreSelection();
     }
@@ -2548,6 +2619,186 @@ export default function WordPad({ win, props, active }) {
     };
   };
 
+  const wordBridgeRef = useRef(null);
+  wordBridgeRef.current = {
+    getContext: () => {
+      const el = ed.current;
+      const docRaw = (el?.innerText || '').replace(/\r?\n/g, '\n');
+      const docTrim = docRaw.trim();
+      const docWordCount = docTrim ? docTrim.split(/\s+/).length : 0;
+      const { text, hasSelection } = getSelectionOrFull();
+      const useSel = Boolean(hasSelection && text.trim());
+      const activeText = useSel ? text : docRaw;
+      const activeTrim = activeText.trim();
+      const scopeWords = activeTrim ? activeTrim.split(/\s+/).length : 0;
+
+      let ctxBefore = '';
+      if (el) {
+        const sel = window.getSelection();
+        let rng = null;
+        if (sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).endContainer)) rng = sel.getRangeAt(0);
+        else if (savedRange.current && el.contains(savedRange.current.endContainer)) rng = savedRange.current;
+        if (rng) {
+          try {
+            const pre = document.createRange();
+            pre.setStart(el, 0);
+            pre.setEnd(rng.endContainer, rng.endOffset);
+            ctxBefore = pre.toString().slice(-1800);
+          } catch {
+            ctxBefore = docRaw.slice(-1800);
+          }
+        } else {
+          ctxBefore = docRaw.slice(-1800);
+        }
+      }
+
+      return {
+        winId: win.id,
+        appId: win.appId || (skinMode === 'word95' ? 'word95' : 'wordpad'),
+        appLabel: skinMode === 'word95' ? 'WinBox Word' : 'WinBox Pad',
+        docTitle: docName(),
+        scope: useSel ? 'selection' : 'document',
+        text: activeText,
+        wordCount: scopeWords,
+        docWordCount,
+        contextBefore: ctxBefore,
+      };
+    },
+    applyAiText: (mode, newText, expectedScope = 'document') => {
+      const el = ed.current;
+      if (!el || typeof newText !== 'string') return false;
+      const sel = window.getSelection();
+      const escapeP = (str) =>
+        str
+          .split(/\r?\n/)
+          .map((line) => `<p>${line ? line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') : '<br>'}</p>`)
+          .join('');
+
+      const insertPlainAtSelection = (str) => {
+        try {
+          if (document.execCommand('insertText', false, str)) return true;
+        } catch { /* fallback below */ }
+        if (sel && sel.rangeCount > 0) {
+          const r = sel.getRangeAt(0);
+          r.deleteContents();
+          const lines = str.split(/\r?\n/);
+          const frag = document.createDocumentFragment();
+          let lastNode = null;
+          lines.forEach((ln, idx) => {
+            if (idx > 0) {
+              const br = document.createElement('br');
+              frag.appendChild(br);
+              lastNode = br;
+            }
+            if (ln) {
+              const tn = document.createTextNode(ln);
+              frag.appendChild(tn);
+              lastNode = tn;
+            }
+          });
+          r.insertNode(frag);
+          if (lastNode) {
+            const cr = document.createRange();
+            cr.setStartAfter(lastNode);
+            cr.collapse(true);
+            sel.removeAllRanges();
+            sel.addRange(cr);
+            savedRange.current = cr.cloneRange();
+          }
+          return true;
+        }
+        return false;
+      };
+
+      el.focus();
+
+      if (mode === 'replace') {
+        if (expectedScope === 'selection') {
+          let rng = null;
+          if (sel && sel.rangeCount > 0 && !sel.isCollapsed && el.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+            rng = sel.getRangeAt(0);
+          } else if (savedRange.current && !savedRange.current.collapsed && el.contains(savedRange.current.commonAncestorContainer)) {
+            rng = savedRange.current;
+          }
+          if (rng && sel) {
+            sel.removeAllRanges();
+            sel.addRange(rng);
+            insertPlainAtSelection(newText);
+          } else {
+            return false;
+          }
+        } else {
+          if (sel) {
+            const r = document.createRange();
+            r.selectNodeContents(el);
+            sel.removeAllRanges();
+            sel.addRange(r);
+            if (!insertPlainAtSelection(newText)) {
+              el.innerHTML = escapeP(newText) || '<p><br></p>';
+            }
+          } else {
+            el.innerHTML = escapeP(newText) || '<p><br></p>';
+          }
+        }
+      } else if (mode === 'insert') {
+        let hasCaret = false;
+        if (sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+          hasCaret = true;
+        } else if (savedRange.current && el.contains(savedRange.current.commonAncestorContainer) && sel) {
+          sel.removeAllRanges();
+          sel.addRange(savedRange.current);
+          hasCaret = true;
+        }
+        if (!hasCaret && sel) {
+          const r = document.createRange();
+          const lastBlk = el.lastElementChild;
+          if (lastBlk && /^(P|DIV|H[1-6]|LI|BLOCKQUOTE)$/i.test(lastBlk.tagName)) r.selectNodeContents(lastBlk);
+          else r.selectNodeContents(el);
+          r.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(r);
+        } else if (sel && sel.rangeCount > 0 && !sel.getRangeAt(0).collapsed) {
+          // Collapse to end of selection when inserting continuation after selected text
+          const r = sel.getRangeAt(0).cloneRange();
+          r.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(r);
+        }
+        const prevChar = getCharBeforeCaret();
+        const needsSpace = prevChar && !/\s/.test(prevChar) && newText && !/^[\s,.;:!?)'"’”]/.test(newText);
+        insertPlainAtSelection((needsSpace ? ' ' : '') + newText);
+      } else if (mode === 'append') {
+        if (sel) {
+          const r = document.createRange();
+          r.selectNodeContents(el);
+          r.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(r);
+          const prefix = (el.innerText || '').trim() ? '\n\n' : '';
+          if (!insertPlainAtSelection(prefix + newText)) {
+            el.insertAdjacentHTML('beforeend', escapeP(newText));
+          }
+        } else {
+          el.insertAdjacentHTML('beforeend', escapeP(newText));
+        }
+      }
+
+      setDirty(true);
+      updateWordCount();
+      captureSelection();
+      syncOverlays();
+      return true;
+    },
+  };
+
+  useEffect(() => {
+    const unregister = registerWordAssistantTarget(win.id, {
+      getContext: () => wordBridgeRef.current?.getContext(),
+      applyAiText: (mode, text, scope) => wordBridgeRef.current?.applyAiText(mode, text, scope),
+    });
+    return unregister;
+  }, [win.id]);
+
   const pickWordPadImageBlob = async () => {
     const el = ed.current;
     if (!el) return null;
@@ -2568,7 +2819,7 @@ export default function WordPad({ win, props, active }) {
         label: im.getAttribute('data-filename') || im.getAttribute('alt') || `Image ${idx + 1}`,
         dims: im.naturalWidth ? `${im.naturalWidth}×${im.naturalHeight}` : '',
       }));
-      const picked = await pickImageDialog(os, candidates, 'Select Image from WordPad');
+      const picked = await pickImageDialog(os, candidates, 'Select Image from WinBox Pad');
       targetImg = picked?.imgEl || null;
     }
     if (!targetImg) return null;
@@ -2577,7 +2828,7 @@ export default function WordPad({ win, props, active }) {
       os.msg({ icon: 'error', title: 'Smart Send', text: 'Could not read image data.' });
       return null;
     }
-    const label = targetImg.getAttribute('data-filename') || targetImg.getAttribute('alt') || 'WordPad Image';
+    const label = targetImg.getAttribute('data-filename') || targetImg.getAttribute('alt') || 'WinBox Pad Image';
     return { blob, title: label };
   };
 
@@ -2606,7 +2857,7 @@ export default function WordPad({ win, props, active }) {
         ? transfer.payload
         : await SmartTransfer.imageSrcToBlob(String(transfer.payload || ''));
       if (!blob) {
-        os.msg({ icon: 'error', title: 'WordPad', text: 'Could not load received image.' });
+        os.msg({ icon: 'error', title: 'WinBox Pad', text: 'Could not load received image.' });
         return false;
       }
       const url = regBlob(blob);
@@ -2728,12 +2979,12 @@ export default function WordPad({ win, props, active }) {
     try {
       const t = await SmartTransfer.pull({ sourceApp, targetApp: 'wordpad', kind });
       if (!t) {
-        os.msg({ icon: 'info', title: 'WordPad', text: `No content available from ${SmartTransfer.APP_NAMES[sourceApp]}.` });
+        os.msg({ icon: 'info', title: 'WinBox Pad', text: `No content available from ${SmartTransfer.APP_NAMES[sourceApp]}.` });
         return;
       }
       await receiveTransfer(t, 'open');
     } catch (e) {
-      os.msg({ icon: 'error', title: 'WordPad', text: e.message });
+      os.msg({ icon: 'error', title: 'WinBox Pad', text: e.message });
     }
   };
 
@@ -2759,11 +3010,15 @@ export default function WordPad({ win, props, active }) {
       const txt = await navigator.clipboard.readText();
       if (txt) exec('insertText', txt, true);
     } catch {
-      os.msg({ icon: 'info', title: 'WordPad', text: 'Clipboard access was blocked by the browser. Use Ctrl+V to paste.' });
+      os.msg({ icon: 'info', title: 'WinBox Pad', text: 'Clipboard access was blocked by the browser. Use Ctrl+V to paste.' });
     }
   };
 
   const editorContextMenu = (e) => {
+    if (showBrowserSpellPop) {
+      e.stopPropagation();
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     const clickedImg = e.target?.closest?.('img');
@@ -2881,7 +3136,7 @@ export default function WordPad({ win, props, active }) {
       },
     );
     if (clickedImg) {
-      items.push({ sep: true }, { label: 'Send Image to &Paint', onClick: sendToPaint });
+      items.push({ sep: true }, { label: 'Send Image to &WinBox Paint', onClick: sendToPaint });
     }
     os.showMenu(e.clientX, e.clientY, items);
   };
@@ -2943,6 +3198,7 @@ export default function WordPad({ win, props, active }) {
       { label: '&Find...', shortcut: 'Ctrl+F', onClick: findText },
       { label: '&Replace...', shortcut: 'Ctrl+H', onClick: openReplaceDialog },
       { label: '&Spelling and grammar v2...', shortcut: 'F7', onClick: openSpellCheck },
+      { label: 'Spell &Browser...', onClick: () => { if (!showBrowserSpellPop) toggleBrowserSpellPop(); } },
     ] },
     { label: '&View', items: [
       { label: '&Toolbar', checked: showToolbar, onClick: () => setShowToolbar(!showToolbar) },
@@ -2950,7 +3206,7 @@ export default function WordPad({ win, props, active }) {
       { label: '&Ruler', checked: showRuler, onClick: () => setShowRuler(!showRuler) },
       { label: '&Spell Check', checked: liveSpellOn, onClick: toggleAutoSpell },
       { sep: true },
-      { label: '&Word 95 Skin Mode', checked: skinMode === 'word95', onClick: () => setSkinMode((m) => (m === 'word95' ? 'wordpad' : 'word95')) },
+      { label: '&WinBox Word Skin Mode', checked: skinMode === 'word95', onClick: () => setSkinMode((m) => (m === 'word95' ? 'wordpad' : 'word95')) },
       ...(skinMode === 'word95'
         ? [
           { label: '&Page Layout View', radio: true, checked: word95View === 'page', onClick: () => setWord95View('page') },
@@ -2989,20 +3245,20 @@ export default function WordPad({ win, props, active }) {
       { label: '&Justify', onClick: () => exec('justifyFull') },
     ] },
     { label: '&Send', items: () => [
-      { label: 'Send to &Notepad as TXT', disabled: !hasDocText(), onClick: sendToNotepadTxt },
-      { label: 'Send to Notepad as &HTML (Syntax Highlight ON)', disabled: !hasDocContent(), onClick: sendToNotepadHtml },
-      { label: 'Send to &Paint (selected image)', disabled: !hasDocImages(), onClick: sendToPaint },
+      { label: 'Send to &WinBox Notes as TXT', disabled: !hasDocText(), onClick: sendToNotepadTxt },
+      { label: 'Send to WinBox Notes as &HTML (Syntax Highlight ON)', disabled: !hasDocContent(), onClick: sendToNotepadHtml },
+      { label: 'Send to &WinBox Paint (selected image)', disabled: !hasDocImages(), onClick: sendToPaint },
       { sep: true },
-      { label: 'Get from &Paint', disabled: !SmartTransfer.canPull('paint', 'image'), onClick: () => pullFrom('paint', 'image') },
-      { label: 'Get from &Internet Explorer', disabled: !SmartTransfer.canPull('browser'), onClick: () => pullFrom('browser', 'any') },
-      { label: 'Get from &Notepad', disabled: !SmartTransfer.canPull('notepad'), onClick: () => pullFrom('notepad', 'any') },
+      { label: 'Get from &WinBox Paint', disabled: !SmartTransfer.canPull('paint', 'image'), onClick: () => pullFrom('paint', 'image') },
+      { label: 'Get from &WinBox Explorer', disabled: !SmartTransfer.canPull('browser'), onClick: () => pullFrom('browser', 'any') },
+      { label: 'Get from &WinBox Notes', disabled: !SmartTransfer.canPull('notepad'), onClick: () => pullFrom('notepad', 'any') },
       { sep: true },
       { label: 'Transfer &History & Cache...', onClick: () => openTransferHistoryDialog(os) },
     ] },
     { label: '&Help', items: [
       { label: '&Help Topics', onClick: () => os.open('help') },
       { sep: true },
-      { label: skinMode === 'word95' ? '&About Microsoft Word 95' : '&About WordPad', onClick: () => os.msg({ icon: 'info', title: skinMode === 'word95' ? 'About Microsoft Word' : 'About WordPad', text: `${skinMode === 'word95' ? 'Microsoft Word for Windows 95 Skin Mode' : 'WordPad'}\nWindows 95 Smart Edition\nSupports Word (.docx/.doc), OpenDocument (.odt/.fodt), Rich Text (.rtf), HTML (.html/.zip), Interactive Margin Ruler, Spelling & Grammar v2, and Smart Office Transfer.` }) },
+      { label: skinMode === 'word95' ? '&About WinBox Word' : '&About WinBox Pad', onClick: () => os.msg({ icon: 'info', title: skinMode === 'word95' ? 'About WinBox Word' : 'About WinBox Pad', text: `${skinMode === 'word95' ? 'WinBox Word\nWinBox Word Retro Nostalgia' : 'WinBox Pad\nWinBox Pad Retro Nostalgia'}\nSupports Word (.docx/.doc), OpenDocument (.odt/.fodt), Rich Text (.rtf), HTML (.html/.zip), Interactive Margin Ruler, Spelling & Grammar v2, and Smart Office Transfer.` }) },
     ] },
   ];
 
@@ -3043,7 +3299,16 @@ export default function WordPad({ win, props, active }) {
           <button className="btn tool" title="Export HTML + images/ folder (.zip)" onClick={saveHtmlZipToPC}><WpIcon name="zip" /></button>
           <span className="tb-div" />
           {!isW95 && <button className="btn tool" title="Undo" onClick={() => exec('undo')}><WpIcon name="undo" /></button>}
-          <button className="btn tool" title="Spelling and grammar v2 (F7) — selected text or full document" onMouseDown={(e) => { e.preventDefault(); captureSelection(); }} onClick={openSpellCheck}><WpIcon name="spell" /></button>
+          <button className={'btn tool ' + (spellDlgSession ? 'pressed' : '')} title="Spelling and grammar v2 (F7) — selected text or full document" onMouseDown={(e) => { e.preventDefault(); captureSelection(); }} onClick={openSpellCheck}><WpIcon name="spell" /></button>
+          <button
+            className={'btn tool ' + (showBrowserSpellPop ? 'pressed' : '')}
+            title="Spell Browser"
+            aria-label="Spell Browser"
+            onMouseDown={(e) => { e.preventDefault(); captureSelection(); }}
+            onClick={toggleBrowserSpellPop}
+          >
+            <WpIcon name="spell-browser" />
+          </button>
           <button className="btn tool" title="Find" onClick={findText}><WpIcon name="find" /></button>
           <button className="btn tool" title="Insert Date/Time" onClick={insertDateTime}><WpIcon name="date" /></button>
           {isW95 && (
@@ -3091,7 +3356,7 @@ export default function WordPad({ win, props, active }) {
           <span className="tb-div" />
           <button
             className={'btn tool ' + (isW95 ? 'pressed' : '')}
-            title={isW95 ? 'Switch to WordPad 95 Skin' : 'Switch to Microsoft Word 95 Skin Mode'}
+            title={isW95 ? 'Switch to WinBox Pad Skin' : 'Switch to WinBox Word Skin Mode'}
             onClick={() => setSkinMode((m) => (m === 'word95' ? 'wordpad' : 'word95'))}
           >
             <WpIcon name="word95" />
@@ -3292,7 +3557,8 @@ export default function WordPad({ win, props, active }) {
             className={`wp-page${showMarks ? ' wp-show-marks' : ''}${painterFmt ? ' wp-painter-active' : ''}`}
             style={{ zoom: isW95 && zoomPct !== 100 ? zoomPct / 100 : undefined }}
             contentEditable
-            spellCheck={false}
+            spellCheck={browserSpellOn}
+            lang={browserSpellLang === 'auto' ? undefined : browserSpellLang}
             suppressContentEditableWarning
             onLoadCapture={syncOverlays}
             onDragStart={(e) => {
@@ -3374,7 +3640,7 @@ export default function WordPad({ win, props, active }) {
                 <button type="button" className={'btn' + (imgBox.align === 'center' ? ' pressed' : '')} title="Align Center" onClick={() => alignSelectedImg('center')}>C</button>
                 <button type="button" className={'btn' + (imgBox.align === 'right' ? ' pressed' : '')} title="Align Right" onClick={() => alignSelectedImg('right')}>R</button>
                 <span className="wp-float-sep" />
-                <button type="button" className="btn" title="Send Image to Paint" onClick={sendToPaint}>Paint</button>
+                <button type="button" className="btn" title="Send Image to WinBox Paint" onClick={sendToPaint}>Paint</button>
                 <button type="button" className="btn" title="Remove Image" onClick={deleteSelectedImg}>Del</button>
               </div>
             </>
@@ -3427,6 +3693,45 @@ export default function WordPad({ win, props, active }) {
           </>
         )}
       </StatusBar>
+      <Suspense fallback={null}>
+        {spellDlgSession && (
+          <SpellCheckDialog
+            key={spellDlgSession.key}
+            scopeMode={spellDlgSession.scopeMode}
+            getScopeText={spellDlgSession.getScopeText}
+            onHighlightSpan={spellDlgSession.onHighlightSpan}
+            onReplaceSpan={spellDlgSession.onReplaceSpan}
+            onDictChange={() => scheduleLiveSpellCheck(60, 800)}
+            onClose={() => {
+              setSpellDlgSession(null);
+              paintActiveSpellHighlight(null);
+              restoreSelection();
+              scheduleLiveSpellCheck(60, 800);
+            }}
+          />
+        )}
+        {showBrowserSpellPop && (
+          <SpellBrowserDialog
+            enabled={browserSpellOn}
+            onToggle={(nextOn) => {
+              browserSpellUserOffRef.current = !nextOn;
+              setBrowserSpellOn(nextOn);
+            }}
+            lang={browserSpellLang}
+            onLangChange={(nextLang) => {
+              setBrowserSpellLang(nextLang);
+              try { localStorage.setItem('win95.wordpad.browserSpellLang.v1', nextLang); } catch { /* ignore */ }
+            }}
+            onFocusDoc={focusDocCleanly}
+            onOpenSpellV2={() => {
+              setShowBrowserSpellPop(false);
+              setBrowserSpellOn(false);
+              openSpellCheck();
+            }}
+            onClose={() => setShowBrowserSpellPop(false)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

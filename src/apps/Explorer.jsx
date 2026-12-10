@@ -109,14 +109,17 @@ export default function Explorer({ win, props }) {
     const one = ids.length === 1;
     const fileExt = en.node.type === 'file' ? fs.ext(en.node.name) : '';
     const isImg = one && ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'].includes(fileExt);
+    const isArchive = one && ['zip', 'gz', 'gzip', 'tgz', 'tar', 'jsdos', 'zz'].includes(fileExt);
     const isInspectable = one && ['zip', 'jsdos', 'img', 'ima', 'vfd'].includes(fileExt);
     os.showMenu(e.clientX, e.clientY, [
       { label: '&Open', bold: true, onClick: () => openEntry(en) },
+      isArchive && { label: 'Open with &WinBox ZIP...', icon: 'winzip', onClick: () => os.open('winzip', { fileId: en.node.id }) },
+      { label: 'Compress with &WinBox ZIP (.zip/.gz)...', icon: 'winzip', onClick: () => os.open('winzip', { addNodeIds: ids }) },
       isInspectable && { label: '&Inspect ZIP / Floppy...', onClick: () => os.open('inspector', { fileId: en.node.id }) },
       isImg && { label: 'Set as Desktop &Wallpaper', onClick: () => setSettings({ wallpaper: 'fs:' + en.node.id, wallpaperMode: 'stretch' }) },
-      en.node.type === 'file' && ['pdf', 'html', 'htm', 'xhtml', 'txt', 'md', 'log', 'rtf', 'zip', 'png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'svg'].includes(fileExt) && { label: 'Open in &Acrobat Reader 5.0', onClick: () => os.open('acrobat', { fsNodeId: en.node.id }) },
-      en.node.type === 'file' && { label: 'Open in &WordPad', onClick: () => os.open('wordpad', { fileId: en.node.id }) },
-      en.node.type === 'file' && { label: 'Open in &Notepad', onClick: () => os.open('notepad', { fileId: en.node.id }) },
+      en.node.type === 'file' && ['pdf', 'html', 'htm', 'xhtml', 'txt', 'md', 'log', 'rtf', 'zip', 'png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'svg'].includes(fileExt) && { label: 'Open in &WinBox Reader', onClick: () => os.open('acrobat', { fsNodeId: en.node.id }) },
+      en.node.type === 'file' && { label: 'Open in &WinBox Pad', onClick: () => os.open('wordpad', { fileId: en.node.id }) },
+      en.node.type === 'file' && { label: 'Open in &WinBox Notes', onClick: () => os.open('notepad', { fileId: en.node.id }) },
       en.node.type === 'file' && { label: '&Download to computer', onClick: () => fs.downloadNode(en.node) },
       { sep: true }, { label: 'Cu&t', onClick: () => fs.copyToClip(ids, true) }, { label: '&Copy', onClick: () => fs.copyToClip(ids, false) },
       en.node.type === 'folder' && { label: '&Paste', disabled: !fs.clip.ids.length, onClick: () => { fs.paste(en.node.id); } },
@@ -204,7 +207,7 @@ export default function Explorer({ win, props }) {
       { label: 'Mount &Local PC Folder (Zero-Copy)...', onClick: mountLocalFolder },
       { label: '&Virtual Drive Manager...', onClick: () => os.open('drives') },
     ] },
-    { label: '&Help', items: [{ label: '&Help Topics', onClick: () => os.open('help') }, { label: '&About Windows 95', onClick: () => os.msg({ icon: 'info', title: 'About Windows 95', text: 'Windows 95 Smart Edition\nVersion 4.00.950 (browser build)\n\nVirtual drive C: is stored in your browser using IndexedDB.' }) }] },
+    { label: '&Help', items: [{ label: '&Help Topics', onClick: () => os.open('help') }, { label: '&About WinBox 95', onClick: () => os.msg({ icon: 'info', title: 'About WinBox 95', text: 'WinBox 95 — Retro Nostalgia\nVersion 4.00.950 (browser build)\n\nVirtual drive C: is stored in your browser using IndexedDB.' }) }] },
   ];
 
   const listClass = 'ex-list view-' + view;

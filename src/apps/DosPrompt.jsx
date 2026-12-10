@@ -15,7 +15,7 @@ const HELP = `Supported commands:
   DEL file        Delete files (wildcards allowed)
   DIR [path]      List files and directories
   ECHO text       Display text
-  EDIT file       Open a file in Notepad
+  EDIT file       Open a file in WinBox Notes
   EXIT            Close this window
   MD / RD         Make / remove a directory
   MEM             Show memory information

@@ -153,6 +153,7 @@ function buildDosConf(prof, autoexecLines) {
   const lines = [
     '[sdl]',
     'autolock=false',
+    'vsync=false',
     '[dosbox]',
     'memsize=16',
     '[cpu]',
@@ -537,7 +538,11 @@ export default function DosGames({ win, props, active }) {
         }
       }
 
-      const effOpts = defaultOptions || (coreId === 'amiga' && !biosNode ? { puae_kickstart: 'aros', puae_model: 'A500' } : null);
+      const effOpts = {
+        vsync: 'disabled',
+        ...(coreId === 'amiga' && !biosNode ? { puae_kickstart: 'aros', puae_model: 'A500' } : {}),
+        ...(defaultOptions || {}),
+      };
       const cfg = {
         core: coreId,
         url: gameUrl,
@@ -560,11 +565,18 @@ window.EJS_gameName = cfg.name;
 window.EJS_pathtodata = cfg.data;
 window.EJS_disableLocalStorage = true;
 window.EJS_disableDatabases = true;
-if (cfg.defaultOptions) window.EJS_defaultOptions = cfg.defaultOptions;
+window.EJS_defaultOptions = cfg.defaultOptions;
 if (cfg.biosUrl) window.EJS_biosUrl = cfg.biosUrl;
 window.EJS_startOnLoaded = true;
 window.EJS_color = '#000080';
-window.EJS_onGameStart = function(){ window.__win95EmuCtrl && window.__win95EmuCtrl.setMuted(${muted}); parent.postMessage({emuReady:true}, '*'); };
+window.EJS_onGameStart = function(){
+  try {
+    if (window.EJS_emulator && window.EJS_emulator.changeSettingOption) window.EJS_emulator.changeSettingOption('vsync', 'disabled', true);
+    if (window.EJS_emulator && window.EJS_emulator.gameManager && window.EJS_emulator.gameManager.setVSync) window.EJS_emulator.gameManager.setVSync(false);
+  } catch (e) {}
+  window.__win95EmuCtrl && window.__win95EmuCtrl.setMuted(${muted});
+  parent.postMessage({emuReady:true}, '*');
+};
 <\/script><script src="${EJS_LOADER}" onerror="${err}"><\/script></body></html>`;
       host.current.appendChild(f);
       emuRef.current = {
@@ -708,7 +720,7 @@ html,body{margin:0;width:100%;height:100%;background:#000;overflow:hidden;displa
         kind: 'esty',
         frame: f,
         save: async () => {
-          os.msg({ icon: 'info', title: 'Atari ST (EstyJS)', text: 'EmuTOS 1.4 / EstyJS runs directly in memory. Use Snapshot 📷 in the toolbar to save the screen to Paint or WordPad.' });
+          os.msg({ icon: 'info', title: 'Atari ST (EstyJS)', text: 'EmuTOS 1.4 / EstyJS runs directly in memory. Use Snapshot 📷 in the toolbar to save the screen to WinBox Paint or WinBox Pad.' });
           return true;
         },
         fullscreen: () => f.requestFullscreen(),
@@ -809,6 +821,7 @@ html,body{margin:0;width:100%;height:100%;background:#000;overflow:hidden;displa
       df0.crc32 = c.diskCrc;
       cfg.floppy.speed = SAEC_Config_Floppy_Speed_Turbo;
       cfg.video.id = 'saeVideo';
+      if ('vsync' in cfg.video) cfg.video.vsync = 0;
       cfg.video.hresolution = SAEC_Config_Video_HResolution_HiRes;
       cfg.video.vresolution = SAEC_Config_Video_VResolution_Double;
       cfg.video.size_win.width = SAEC_Video_DEF_AMIGA_WIDTH << 1;
@@ -836,7 +849,7 @@ html,body{margin:0;width:100%;height:100%;background:#000;overflow:hidden;displa
         kind: 'sae',
         frame: f,
         save: async () => {
-          os.msg({ icon: 'info', title: 'Amiga (SAE)', text: 'Use Snapshot 📷 in the toolbar to capture the Amiga screen to Paint or WordPad.' });
+          os.msg({ icon: 'info', title: 'Amiga (SAE)', text: 'Use Snapshot 📷 in the toolbar to capture the Amiga screen to WinBox Paint or WinBox Pad.' });
           return true;
         },
         fullscreen: () => f.requestFullscreen(),
@@ -1788,8 +1801,8 @@ html,body{margin:0;width:100%;height:100%;background:#000;overflow:hidden;displa
           { label: 'Mount Local PC &Folder (Zero-Copy)...', onClick: mountPCFolder },
           { label: '&Virtual Drive Manager (A:/C:/D:/E:)...', onClick: () => os.open('drives') },
           { sep: true },
-          { label: 'Snapshot to &Paint', disabled: !running, onClick: () => captureSnapshotTo('paint') },
-          { label: 'Snapshot to &WordPad', disabled: !running, onClick: () => captureSnapshotTo('wordpad') },
+          { label: 'Snapshot to &WinBox Paint', disabled: !running, onClick: () => captureSnapshotTo('paint') },
+          { label: 'Snapshot to &WinBox Pad', disabled: !running, onClick: () => captureSnapshotTo('wordpad') },
           { sep: true },
           { label: 'Run from &URL...', onClick: () => loadFromUrl('') },
           { label: '&Save Web Link to My Storage...', onClick: () => saveWebLinkToStorage('') },
@@ -2259,14 +2272,14 @@ html,body{margin:0;width:100%;height:100%;background:#000;overflow:hidden;displa
                 className={'btn tool ' + (snapOpen ? 'pressed' : '')}
                 disabled={!running}
                 onClick={() => { setKeysOpen(false); setSnapOpen((v) => !v); }}
-                title="Capture live screen snapshot to Paint or WordPad"
+                title="Capture live screen snapshot to WinBox Paint or WinBox Pad"
               >
                 📷 Snapshot ▾
               </button>
               {snapOpen && (
                 <div className="dg-snap-pop">
-                  <button type="button" className="btn tool" onClick={() => captureSnapshotTo('paint')}>Send to Paint</button>
-                  <button type="button" className="btn tool" onClick={() => captureSnapshotTo('wordpad')}>Send to WordPad</button>
+                  <button type="button" className="btn tool" onClick={() => captureSnapshotTo('paint')}>Send to WinBox Paint</button>
+                  <button type="button" className="btn tool" onClick={() => captureSnapshotTo('wordpad')}>Send to WinBox Pad</button>
                 </div>
               )}
             </div>
