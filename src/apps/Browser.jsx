@@ -12,15 +12,38 @@ const PdfViewer = lazy(() => import('../utils/PdfViewer.jsx'));
 
 const BM_KEY = 'win95.bookmarks';
 const SEC_KEY = 'win95.browser.security';
+const HOME_DISPLAY_URL = 'http://www.google.com?hl=en';
+
+const START_LEFT_LINKS = [
+  { title: 'Images', url: 'https://photo.zite.so/' },
+  { title: 'Maps', url: 'https://grmagazin.blogspot.com/search/label/WEATHER' },
+  { title: 'Play', url: 'https://grmagazin.blogspot.com/search/label/TOOLS' },
+  { title: 'Paint', url: 'https://ndraw.base44.app/' },
+  { title: 'News', url: 'https://grmagazin.blogspot.com/' },
+  { title: 'Gmail', url: 'https://mail.google.com/mail/u/0/#inbox', external: true },
+  { title: 'Drive', url: 'https://drive.google.com/drive/', external: true },
+  { title: 'More>', url: 'https://grmagazin.blogspot.com/search/label/TOOLS' },
+];
+
+const START_RIGHT_LINKS = [
+  { title: 'History', url: 'https://grmagazin.blogspot.com/search' },
+  { title: 'Apps', url: 'https://grmagazin.blogspot.com/2026/05/50-amazing-free-applications.html' },
+];
 
 const DEFAULT_LINKS = [
-  { title: 'Wikipedia', url: 'https://en.wikipedia.org/wiki/Main_Page' },
-  { title: 'The first web page', url: 'https://info.cern.ch/' },
-  { title: 'Example Domain', url: 'https://example.com/' },
-  { title: 'Internet Archive', url: 'https://archive.org/' },
-  { title: 'DuckDuckGo Lite', url: 'https://lite.duckduckgo.com/lite/' },
-  { title: 'MDN Web Docs', url: 'https://developer.mozilla.org/' },
+  { title: 'Images', url: 'https://photo.zite.so/' },
+  { title: 'Maps', url: 'https://grmagazin.blogspot.com/search/label/WEATHER' },
+  { title: 'Play', url: 'https://grmagazin.blogspot.com/search/label/TOOLS' },
+  { title: 'Paint', url: 'https://ndraw.base44.app/' },
+  { title: 'News', url: 'https://grmagazin.blogspot.com/' },
+  { title: 'Gmail', url: 'https://mail.google.com/mail/u/0/#inbox', external: true },
+  { title: 'Drive', url: 'https://drive.google.com/drive/', external: true },
+  { title: 'History', url: 'https://grmagazin.blogspot.com/search' },
+  { title: 'Apps', url: 'https://grmagazin.blogspot.com/2026/05/50-amazing-free-applications.html' },
 ];
+
+// Auth-gated apps that require the user's real browser session and strictly disallow iframe embedding
+const AUTH_EXTERNAL_HOSTS = ['mail.google.com', 'drive.google.com', 'accounts.google.com', 'docs.google.com'];
 
 // Sites that send X-Frame-Options / CSP frame-ancestors — auto-routed via compatibility proxy in Compatible mode
 const FRAME_BLOCKED = [
@@ -39,11 +62,13 @@ const SECURITY_MODES = [
 
 const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
 const isFrameBlocked = (u) => { const h = host(u); return FRAME_BLOCKED.some((b) => h === b || h.endsWith('.' + b)); };
+const isAuthExternal = (u) => { const h = host(u); return AUTH_EXTERNAL_HOSTS.some((b) => h === b || h.endsWith('.' + b)); };
 const isPdfUrl = (u) => /\.pdf([?#].*)?$/i.test(u);
 
 function normalize(input) {
   const t = input.trim();
   if (!t) return 'about:home';
+  if (/^https?:\/\/(www\.)?google\.com\/?(\?hl=en)?$/i.test(t)) return 'about:home';
   if (/^(about:|blob:|data:|local:)/i.test(t)) return t;
   if (/^https?:\/\//i.test(t)) return t;
   if (/^localhost(:\d+)?([/?#].*)?$/i.test(t)) return 'http://' + t;
@@ -61,12 +86,142 @@ const loadSec = () => {
   }
 };
 
+function ClassicGoogleLogo() {
+  return (
+    <svg className="br-google-svg" viewBox="0 0 278 94" role="img" aria-label="Google">
+      {/* G */}
+      <path
+        fill="#4285F4"
+        d="M 36 33.5 L 68.7 33.5 C 69.0 35.4 69.1 37.3 69.0 39.2 C 67.9 56.8 53.5 70 36 70 C 17.8 70 3 55.2 3 37 C 3 18.8 17.8 4 36 4 C 45.2 4 53.5 7.7 59.5 13.7 L 52.8 20.4 C 48.5 16.1 42.6 13.4 36 13.4 C 22.9 13.4 12.4 24.0 12.4 37 C 12.4 50.0 22.9 60.6 36 60.6 C 47.6 60.6 56.8 52.5 58.95 42.5 L 36 42.5 Z"
+      />
+      {/* o (red) */}
+      <path
+        fill="#EA4335"
+        fillRule="evenodd"
+        d="M 95 26 A 22 22 0 1 0 95 70 A 22 22 0 1 0 95 26 Z M 95 35.4 A 12.6 12.6 0 1 1 95 60.6 A 12.6 12.6 0 1 1 95 35.4 Z"
+      />
+      {/* o (yellow) */}
+      <path
+        fill="#FBBC05"
+        fillRule="evenodd"
+        d="M 143 26 A 22 22 0 1 0 143 70 A 22 22 0 1 0 143 26 Z M 143 35.4 A 12.6 12.6 0 1 1 143 60.6 A 12.6 12.6 0 1 1 143 35.4 Z"
+      />
+      {/* g (blue) */}
+      <path
+        fill="#4285F4"
+        fillRule="evenodd"
+        d="M 203.2 27.5 L 212.5 27.5 L 212.5 67.5 C 212.5 84.5 202.4 91 190.5 91 C 179.7 91 173.2 84.5 170.8 78.6 L 179.2 75.1 C 180.7 78.7 184.4 82.4 190.5 82.4 C 198.2 82.4 203.1 77.6 203.1 68.4 L 203.1 65.2 L 202.8 65.2 C 200.6 67.9 196.3 70 190.8 70 C 178.9 70 168.5 60.2 168.5 48 C 168.5 35.8 178.9 26 190.8 26 C 196.3 26 200.6 28.2 202.8 30.9 L 203.2 30.9 Z M 190.8 34.8 C 183.9 34.8 178.1 40.5 178.1 48 C 178.1 55.5 183.9 61.2 190.8 61.2 C 197.8 61.2 203.2 55.5 203.2 48 C 203.2 40.5 197.8 34.8 190.8 34.8 Z"
+      />
+      {/* l (green) */}
+      <path fill="#34A853" d="M 218.5 5 H 228 V 69 H 218.5 Z" />
+      {/* e (red) */}
+      <path
+        fill="#EA4335"
+        fillRule="evenodd"
+        d="M 263.4 55.4 L 271.1 60.5 C 268.6 64.2 262.6 70 253.8 70 C 241.7 70 232.5 60.6 232.5 48 C 232.5 34.9 241.8 26 252.8 26 C 264.1 26 269.7 35.1 271.5 40 L 272.5 42.5 L 243.4 54.5 C 245.6 58.9 249.1 61.2 253.8 61.2 C 258.5 61.2 261.8 58.9 263.4 55.4 Z M 242 47.4 L 261.4 39.3 C 260.3 36.6 257.1 34.6 253.2 34.6 C 248.4 34.6 241.8 38.9 242 47.4 Z"
+      />
+    </svg>
+  );
+}
+
+function IeThrobberFlag() {
+  return (
+    <svg width="20" height="16" viewBox="0 0 20 16" aria-hidden="true">
+      <path fill="#ff4d2e" d="M2 3 Q5 1 9 3 L8 8 Q4 6 1 8 Z" />
+      <path fill="#7ad12d" d="M10 3.5 Q14 5.5 18 3.5 L17 8.5 Q13 10.5 9 8.5 Z" />
+      <path fill="#29a9f5" d="M1 9 Q4 7 8 9 L7 14 Q3 12 0 14 Z" />
+      <path fill="#ffd11a" d="M9 9.5 Q13 11.5 17 9.5 L16 14.5 Q12 16 8 14.5 Z" />
+    </svg>
+  );
+}
+
+function IePageIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" style={{ flex: 'none' }}>
+      <path fill="#fff" stroke="#404040" d="M2.5 1.5h8l3 3v10h-11z" />
+      <path fill="#c0c0c0" d="M10.5 1.5v3h3z" />
+      <text x="5" y="12.5" fontSize="9.5" fontWeight="bold" fontStyle="italic" fontFamily="Georgia, serif" fill="#0b61d8">e</text>
+    </svg>
+  );
+}
+
+const IeIco = {
+  back: (
+    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+      <path fill="currentColor" d="M8 2L1.5 8 8 14v-3.5h6v-5H8z" />
+    </svg>
+  ),
+  fwd: (
+    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+      <path fill="currentColor" d="M8 2l6.5 6L8 14v-3.5H2v-5h6z" />
+    </svg>
+  ),
+  stop: (
+    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="8" cy="8" r="6.5" fill="#d93829" stroke="#5a150e" />
+      <path stroke="#fff" strokeWidth="1.8" d="M5.2 5.2l5.6 5.6M10.8 5.2l-5.6 5.6" />
+    </svg>
+  ),
+  refresh: (
+    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+      <path fill="#fff" stroke="#505050" d="M3 2h7l3 3v9H3z" />
+      <path fill="none" stroke="#188038" strokeWidth="1.6" d="M5.2 7.5A3.2 3.2 0 0 1 11 6.8M10.8 9.8A3.2 3.2 0 0 1 5 10.4" />
+      <path fill="#188038" d="M11.6 4.8v2.6H9zM4.4 11.8V9.2H7z" />
+    </svg>
+  ),
+  home: (
+    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+      <path fill="#d4b97c" stroke="#404040" d="M3 8v6h10V8L8 3.5z" />
+      <path fill="#b84a39" stroke="#404040" d="M1.2 8.2L8 2l6.8 6.2H13L8 3.6 3 8.2z" />
+      <rect x="6.5" y="9.5" width="3" height="4.5" fill="#6b4423" />
+    </svg>
+  ),
+  search: (
+    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="6.8" cy="6.8" r="4.5" fill="#9bd1ff" stroke="#1b4f9c" strokeWidth="1.2" />
+      <circle cx="9.8" cy="9.4" r="3" fill="#fff" fillOpacity=".7" stroke="#222" strokeWidth="1.2" />
+      <path stroke="#5a3818" strokeWidth="2" d="M12 11.6l2.6 2.6" />
+    </svg>
+  ),
+  fav: (
+    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+      <path fill="#f2cf66" stroke="#7d6418" d="M2 4h4l1.2 1.5H14v8H2z" />
+      <path fill="#ffd52e" stroke="#8f6b00" strokeWidth=".7" d="M9 5.5l1 2.2 2.4.3-1.8 1.6.5 2.4-2.1-1.2-2.1 1.2.5-2.4-1.8-1.6 2.4-.3z" />
+    </svg>
+  ),
+  history: (
+    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="8" cy="8" r="6" fill="#fff" stroke="#404040" />
+      <path fill="#2d7a4d" d="M8 8V2.6a5.4 5.4 0 0 1 5.1 3.7z" />
+      <path stroke="#000" strokeWidth="1.2" d="M8 4.2V8l2.5 1.8" />
+    </svg>
+  ),
+  file: (
+    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+      <path fill="#f7d560" stroke="#7c6318" d="M1.5 3.5h4.5l1.5 1.5h7v8h-13z" />
+      <path fill="#fff" stroke="#666" d="M6.5 2.5h5.5v6h-5.5z" />
+    </svg>
+  ),
+  print: (
+    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="4" y="2" width="8" height="4" fill="#fff" stroke="#404040" />
+      <rect x="2" y="5.5" width="12" height="6" fill="#c0c0c0" stroke="#404040" />
+      <rect x="4.5" y="9" width="7" height="5" fill="#fff" stroke="#404040" />
+    </svg>
+  ),
+  go: (
+    <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+      <path fill="#28a745" stroke="#145c26" strokeWidth=".8" d="M2 11c0-3.5 2.6-5.5 6.5-5.5H10V3l4.5 4L10 11V8.5H8.5C6.2 8.5 4.8 9.6 4.8 11.8L2 11z" />
+    </svg>
+  ),
+};
+
 export default function Browser({ win, props, active }) {
   const os = useOS();
   const first = props.url ? normalize(props.url) : 'about:home';
   const [h, setH] = useState({ list: [first], i: 0 });
   const url = h.list[h.i];
-  const [addr, setAddr] = useState(first === 'about:home' ? '' : first);
+  const [addr, setAddr] = useState(first === 'about:home' ? HOME_DISPLAY_URL : first);
   const [loading, setLoading] = useState(false);
   const [key, setKey] = useState(0);
   const [bm, setBm] = useState(loadBM);
@@ -78,6 +233,9 @@ export default function Browser({ win, props, active }) {
   const blobUrls = useRef([]);
   const frameRef = useRef(null);
   const preRef = useRef(null);
+  const addrBoxRef = useRef(null);
+  const addrInputRef = useRef(null);
+  const searchInputRef = useRef(null);
   const lastClickedImgRef = useRef(null);
   const liveRef = useRef({});
 
@@ -89,6 +247,13 @@ export default function Browser({ win, props, active }) {
   useEffect(() => {
     try { localStorage.setItem(SEC_KEY, secLevel); } catch { /* ignore */ }
   }, [secLevel]);
+
+  // Prevent status bar from staying stuck on "Opening ..." if a third-party frame silently stalls
+  useEffect(() => {
+    if (!loading) return;
+    const t = setTimeout(() => setLoading(false), 9000);
+    return () => clearTimeout(t);
+  }, [loading, key, url]);
 
   const regBlob = (blob) => {
     const u = URL.createObjectURL(blob);
@@ -191,7 +356,7 @@ export default function Browser({ win, props, active }) {
       await openBlobInBrowser(new Blob([blob], { type: 'application/pdf' }), filename);
     } catch (e) {
       setLoading(false);
-      os.msg({ icon: 'error', title: 'WinBox Explorer', text: `Could not open PDF (${e.message}). Try "Open in external browser".` });
+      os.msg({ icon: 'error', title: 'WinBox Explorer', text: `Could not open PDF (${e.message}). Try "Open externally".` });
     }
   }, [openBlobInBrowser, os]);
 
@@ -248,13 +413,13 @@ export default function Browser({ win, props, active }) {
 
   const activeLocal = url.startsWith('local:') ? localDocs[url] : null;
   const title = url === 'about:home'
-    ? 'Home'
+    ? 'Google'
     : activeLocal
       ? activeLocal.name
       : props.title && url.startsWith('blob:')
         ? props.title
         : host(url) || url;
-  useEffect(() => { os.setTitle(win.id, `${title} - WinBox Explorer`); }, [title, win.id, os]);
+  useEffect(() => { os.setTitle(win.id, `${title} - WinBox Internet Explorer`); }, [title, win.id, os]);
 
   const nav = useCallback((input) => {
     const u = normalize(input);
@@ -263,8 +428,9 @@ export default function Browser({ win, props, active }) {
       openRemotePdf(u);
       return;
     }
-    setAddr(u === 'about:home' ? '' : u.startsWith('local:') ? (localDocs[u]?.name ? `local://${localDocs[u].name}` : u) : u);
-    setLoading(u !== 'about:home' && !u.startsWith('local:'));
+    const needLoad = u !== 'about:home' && !u.startsWith('local:') && !isAuthExternal(u);
+    setAddr(u === 'about:home' ? HOME_DISPLAY_URL : u.startsWith('local:') ? (localDocs[u]?.name ? `local://${localDocs[u].name}` : u) : u);
+    setLoading(needLoad);
     setHint(true);
     setH((s) => (s.list[s.i] === u ? s : { list: [...s.list.slice(0, s.i + 1), u], i: s.i + 1 }));
     if (u === url) setKey((k) => k + 1);
@@ -283,9 +449,10 @@ export default function Browser({ win, props, active }) {
 
   const goTo = (i) => {
     const u = h.list[i];
+    if (!u) return;
     setH({ ...h, i });
-    setAddr(u === 'about:home' ? '' : u.startsWith('local:') ? `local://${localDocs[u]?.name || ''}` : u);
-    setLoading(u !== 'about:home' && !u.startsWith('local:'));
+    setAddr(u === 'about:home' ? HOME_DISPLAY_URL : u.startsWith('local:') ? `local://${localDocs[u]?.name || ''}` : u);
+    setLoading(u !== 'about:home' && !u.startsWith('local:') && !isAuthExternal(u));
   };
 
   const openFromDevice = async (kindFilter = 'all') => {
@@ -495,14 +662,41 @@ export default function Browser({ win, props, active }) {
   const organize = () => os.dialog((done) => <BMOrganizer done={done} bm={loadBM()} onSave={setBm} />);
 
   const canExternal = url !== 'about:home' && !url.startsWith('local:') && /^https?:\/\//i.test(url);
+  const authExternalOnly = canExternal && isAuthExternal(url);
   const defaultProxy = secLevel === 'compatible' && isFrameBlocked(url);
-  const usingProxy = canExternal && (proxyOverrides[url] !== undefined ? proxyOverrides[url] : defaultProxy);
+  const usingProxy = canExternal && !authExternalOnly && (proxyOverrides[url] !== undefined ? proxyOverrides[url] : defaultProxy);
 
   const toggleProxy = () => {
-    if (!canExternal) return;
+    if (!canExternal || authExternalOnly) return;
     setProxyOverrides((prev) => ({ ...prev, [url]: !usingProxy }));
     setLoading(true);
     setKey((k) => k + 1);
+  };
+
+  const runSearch = (mode = 'search') => {
+    if (mode === 'lucky') {
+      const luckyUrl = 'https://grmagazin.blogspot.com/2026/05/50-amazing-free-applications.html';
+      nav(luckyUrl);
+      window.dispatchEvent(new CustomEvent('win95-assistant-lucky', {
+        detail: {
+          url: luckyUrl,
+          message: 'you are very lucky bro you find 100 Amazing free apps !!!',
+          pose: 'shades',
+          durationMs: 7000,
+        },
+      }));
+      return;
+    }
+    const raw = q.trim();
+    if (!raw) {
+      searchInputRef.current?.focus();
+      return;
+    }
+    if (/^(https?:\/\/|about:|local:)/i.test(raw) || (/^[\w-]+(\.[\w-]+)+(:\d+)?([/?#].*)?$/i.test(raw) && !/\s/.test(raw))) {
+      nav(raw);
+      return;
+    }
+    nav('https://www.google.com/search?q=' + encodeURIComponent(raw));
   };
 
   const sendToNotepadTxt = async () => {
@@ -618,8 +812,8 @@ export default function Browser({ win, props, active }) {
     {
       label: '&View',
       items: [
-        { label: '&Refresh', shortcut: 'F5', onClick: () => { setLoading(url !== 'about:home' && !url.startsWith('local:')); setKey((k) => k + 1); } },
-        { label: 'Load via Compatibility &Proxy', disabled: !canExternal, checked: usingProxy, onClick: toggleProxy },
+        { label: '&Refresh', shortcut: 'F5', onClick: () => { setLoading(url !== 'about:home' && !url.startsWith('local:') && !authExternalOnly); setKey((k) => k + 1); } },
+        { label: 'Load via Compatibility &Proxy', disabled: !canExternal || authExternalOnly, checked: usingProxy, onClick: toggleProxy },
         { sep: true },
         {
           label: '&Security Level',
@@ -646,7 +840,11 @@ export default function Browser({ win, props, active }) {
         { label: '&Add to Favorites', onClick: addBM },
         { label: '&Organize Favorites...', disabled: !bm.length, onClick: organize },
         { sep: true },
-        ...[...DEFAULT_LINKS, ...bm].map((b) => ({ label: b.title, icon: 'browser', onClick: () => nav(b.url) })),
+        ...[...DEFAULT_LINKS, ...bm].map((b) => ({
+          label: b.title,
+          icon: 'browser',
+          onClick: () => nav(b.url),
+        })),
       ],
     },
     {
@@ -756,23 +954,90 @@ export default function Browser({ win, props, active }) {
     }
   } else if (url === 'about:home') {
     page = (
-      <div className="br-home">
-        <h1 className="br-logo"><span style={{ color: '#4285f4' }}>W</span><span style={{ color: '#ea4335' }}>e</span><span style={{ color: '#fbbc05' }}>b</span> <span style={{ color: '#4285f4' }}>9</span><span style={{ color: '#34a853' }}>5</span></h1>
-        <form onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(q.trim()); }}>
-          <input className="field br-search" autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search the Web, type a URL, or drop a PDF / HTML file" />
-          <div className="btn-row">
-            <button className="btn default" type="submit" style={{ minWidth: 115 }}>Search Web</button>
-            <button type="button" className="btn" style={{ minWidth: 115 }} onClick={() => q.trim() && nav('https://en.wikipedia.org/w/index.php?search=' + encodeURIComponent(q.trim()))}>Wikipedia</button>
-            <button type="button" className="btn" style={{ minWidth: 115 }} onClick={() => q.trim() && nav('https://www.google.com/search?q=' + encodeURIComponent(q.trim()))}>Google</button>
-            <button type="button" className="btn" style={{ minWidth: 140 }} onClick={() => openFromDevice('all')}>Open Local File / PDF...</button>
+      <div className="br-home br-home-google">
+        <div className="br-g-nav">
+          <div className="br-g-nav-left">
+            <span className="br-g-active" onClick={() => searchInputRef.current?.focus()}>Search</span>
+            {START_LEFT_LINKS.map((b) => (
+              b.external ? (
+                <a
+                  key={b.title}
+                  href={b.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={`Open ${b.title} in a new browser tab`}
+                >
+                  {b.title}
+                </a>
+              ) : (
+                <a
+                  key={b.title}
+                  href={b.url}
+                  onClick={(e) => { e.preventDefault(); nav(b.url); }}
+                >
+                  {b.title}
+                </a>
+              )
+            ))}
           </div>
-        </form>
-        <div className="br-links"><b>Quick links</b>
-          <div>{[...DEFAULT_LINKS, ...bm].map((b) => <a key={b.url} href={b.url} onClick={(e) => { e.preventDefault(); nav(b.url); }}>{b.title}</a>)}</div>
+          <div className="br-g-nav-right">
+            {START_RIGHT_LINKS.map((b, i) => (
+              <span key={b.title}>
+                {i > 0 && <span className="br-g-sep">|</span>}
+                <a href={b.url} onClick={(e) => { e.preventDefault(); nav(b.url); }}>{b.title}</a>
+              </span>
+            ))}
+          </div>
         </div>
-        <p className="br-note">
-          Security Level: <b>{SECURITY_MODES.find((m) => m.id === secLevel)?.short}</b> — Local PDFs, HTML, ZIPs, media, and frame-blocked websites work seamlessly. Drag &amp; drop any file here to open it.
+
+        <div className="br-g-center">
+          <div className="br-g-logo-wrap">
+            <ClassicGoogleLogo />
+          </div>
+          <form className="br-g-form" onSubmit={(e) => { e.preventDefault(); runSearch('search'); }}>
+            <input
+              ref={searchInputRef}
+              className="field br-search br-g-search"
+              autoFocus
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder=""
+              aria-label="Google Search"
+            />
+            <div className="br-g-btns">
+              <button className="btn default" type="submit">Google Search</button>
+              <button className="btn" type="button" onClick={() => runSearch('lucky')}>I&apos;m Feeling Lucky</button>
+            </div>
+          </form>
+        </div>
+
+        <div className="br-g-footer">
+          <div className="br-g-footer-links">
+            <a href="https://grmagazin.blogspot.com/" onClick={(e) => { e.preventDefault(); nav('https://grmagazin.blogspot.com/'); }}>GRMagazin News</a>
+            <a href="https://grmagazin.blogspot.com/2026/05/50-amazing-free-applications.html" onClick={(e) => { e.preventDefault(); nav('https://grmagazin.blogspot.com/2026/05/50-amazing-free-applications.html'); }}>50 Free Apps</a>
+            <a href="#local-file" onClick={(e) => { e.preventDefault(); openFromDevice('all'); }}>Open Local File / PDF</a>
+          </div>
+          <div className="br-g-copy">
+            WinBox Internet Explorer · Security: {SECURITY_MODES.find((m) => m.id === secLevel)?.short}
+          </div>
+        </div>
+      </div>
+    );
+  } else if (authExternalOnly) {
+    page = (
+      <div className="br-blocked">
+        <Icon name="browser" size={44} />
+        <h3>{host(url)} requires your browser session</h3>
+        <p style={{ maxWidth: 440, margin: 0 }}>
+          Google Mail and Google Drive require your signed-in account cookies and cannot run inside an embedded frame.
         </p>
+        <code>{url}</code>
+        <div className="btn-row">
+          <a className="btn default" href={url} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none', color: 'inherit' }}>
+            Open {host(url)} in New Tab ↗
+          </a>
+          <button className="btn" onClick={() => nav('about:home')}>Back to Start Page</button>
+        </div>
       </div>
     );
   } else if (usingProxy) {
@@ -804,41 +1069,230 @@ export default function Browser({ win, props, active }) {
     );
   }
 
+  const stopLoad = () => {
+    setLoading(false);
+    try { frameRef.current?.contentWindow?.stop?.(); } catch { /* cross-origin */ }
+  };
+
+  const refreshPage = () => {
+    setLoading(url !== 'about:home' && !url.startsWith('local:') && !authExternalOnly);
+    setKey((k) => k + 1);
+  };
+
+  const focusSearch = () => {
+    if (url !== 'about:home') {
+      nav('about:home');
+      setTimeout(() => searchInputRef.current?.focus(), 60);
+    } else {
+      searchInputRef.current?.focus();
+    }
+  };
+
+  const printPage = () => {
+    try {
+      const cw = frameRef.current?.contentWindow;
+      if (cw) {
+        cw.focus();
+        cw.print();
+        return;
+      }
+    } catch { /* cross-origin iframe */ }
+    window.print();
+  };
+
+  const openFavoritesMenu = (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    os.showMenu(r.left, r.bottom + 1, [
+      { label: '&Add to Favorites...', disabled: !!activeLocal || url === 'about:home', onClick: addBM },
+      { label: '&Organize Favorites...', disabled: !bm.length, onClick: organize },
+      { sep: true },
+      ...[...DEFAULT_LINKS, ...bm].map((b) => ({
+        label: b.title,
+        icon: 'browser',
+        onClick: () => nav(b.url),
+      })),
+    ]);
+  };
+
+  const openHistoryMenu = (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const visited = h.list.map((u2, i2) => ({
+      label: u2 === 'about:home' ? 'Google (Start Page)' : u2.startsWith('local:') ? (localDocs[u2]?.name || 'Local File') : (host(u2) || u2),
+      checked: i2 === h.i,
+      radio: true,
+      onClick: () => goTo(i2),
+    }));
+    os.showMenu(r.left, r.bottom + 1, [
+      ...visited,
+      { sep: true },
+      { label: 'GRMagazin History Search', icon: 'browser', onClick: () => nav('https://grmagazin.blogspot.com/search') },
+    ]);
+  };
+
+  const openLinksMenu = (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    os.showMenu(Math.max(4, r.right - 170), r.bottom + 1, [
+      ...START_LEFT_LINKS.map((b) => ({ label: b.title, icon: 'browser', onClick: () => nav(b.url) })),
+      { sep: true },
+      ...START_RIGHT_LINKS.map((b) => ({ label: b.title, icon: 'browser', onClick: () => nav(b.url) })),
+      ...(bm.length ? [{ sep: true }, ...bm.map((b) => ({ label: b.title, icon: 'browser', onClick: () => nav(b.url) }))] : []),
+    ]);
+  };
+
+  const openAddrDropdown = () => {
+    const r = addrBoxRef.current?.getBoundingClientRect();
+    if (!r) return;
+    const recent = [...new Set(h.list.filter((x) => !x.startsWith('local:')))];
+    const items = [
+      { label: HOME_DISPLAY_URL, icon: 'browser', onClick: () => nav('about:home') },
+      ...recent.filter((u2) => u2 !== 'about:home').map((u2) => ({ label: u2, icon: 'browser', onClick: () => nav(u2) })),
+      { sep: true },
+      ...DEFAULT_LINKS.map((b) => ({ label: `${b.title} — ${b.url}`, icon: 'browser', onClick: () => nav(b.url) })),
+    ];
+    os.showMenu(r.left, r.bottom + 1, items);
+  };
+
   return (
     <div
       className="app br"
       onDragOver={(e) => e.preventDefault()}
       onDrop={onDropFile}
-      onKeyDown={(e) => { if (e.ctrlKey && e.key.toLowerCase() === 'o') { e.preventDefault(); openFromDevice('all'); } }}
+      onKeyDown={(e) => {
+        if (e.ctrlKey && e.key.toLowerCase() === 'o') {
+          e.preventDefault();
+          openFromDevice('all');
+        } else if ((e.ctrlKey && e.key.toLowerCase() === 'l') || (e.altKey && e.key.toLowerCase() === 'd')) {
+          e.preventDefault();
+          addrInputRef.current?.focus();
+          addrInputRef.current?.select();
+        } else if (e.key === 'F5') {
+          e.preventDefault();
+          refreshPage();
+        } else if (e.altKey && e.key === 'ArrowLeft' && h.i > 0) {
+          e.preventDefault();
+          goTo(h.i - 1);
+        } else if (e.altKey && e.key === 'ArrowRight' && h.i < h.list.length - 1) {
+          e.preventDefault();
+          goTo(h.i + 1);
+        }
+      }}
     >
-      <MenuBar menus={menus} />
-      <div className="toolbar">
-        <button className="btn tool" disabled={h.i === 0} onClick={() => goTo(h.i - 1)}>◀ Back</button>
-        <button className="btn tool" disabled={h.i >= h.list.length - 1} onClick={() => goTo(h.i + 1)}>▶</button>
-        <button className="btn tool" onClick={() => { setLoading(url !== 'about:home' && !url.startsWith('local:')); setKey((k) => k + 1); }}>⟳ Refresh</button>
-        <button className="btn tool" onClick={() => nav('about:home')}>⌂ Home</button>
-        <button className="btn tool" onClick={() => openFromDevice('all')} title="Open any local PDF, HTML, ZIP, image, text, or media file from your device">📂 Open File/PDF</button>
-        <button className="btn tool" onClick={addBM} disabled={!!activeLocal || url === 'about:home'} title="Add to Favorites">★</button>
+      <div className="ie-band ie-menu-band">
+        <span className="ie-grip" aria-hidden="true" />
+        <div className="ie-menu-wrap">
+          <MenuBar menus={menus} />
+        </div>
+        <button
+          type="button"
+          className={'ie-throbber' + (loading ? ' loading' : '')}
+          title="WinBox Internet Explorer — Home"
+          onClick={() => nav('about:home')}
+        >
+          <IeThrobberFlag />
+        </button>
+      </div>
+
+      <div className="ie-band ie-tb">
+        <span className="ie-grip" aria-hidden="true" />
+        <button type="button" className="ie-btn" disabled={h.i === 0} onClick={() => goTo(h.i - 1)} title="Back">
+          {IeIco.back}
+          <span>Back</span>
+          <span className="ie-caret">▾</span>
+        </button>
+        <button type="button" className="ie-btn ie-btn-icon" disabled={h.i >= h.list.length - 1} onClick={() => goTo(h.i + 1)} title="Forward">
+          {IeIco.fwd}
+          <span className="ie-caret">▾</span>
+        </button>
+        <button type="button" className="ie-btn ie-btn-icon" disabled={!loading} onClick={stopLoad} title="Stop">
+          {IeIco.stop}
+        </button>
+        <button type="button" className="ie-btn ie-btn-icon" onClick={refreshPage} title="Refresh (F5)">
+          {IeIco.refresh}
+        </button>
+        <button type="button" className="ie-btn ie-btn-icon" onClick={() => nav('about:home')} title="Home">
+          {IeIco.home}
+        </button>
+
+        <span className="ie-sep" />
+
+        <button type="button" className="ie-btn" onClick={focusSearch} title="Search">
+          {IeIco.search}
+          <span>Search</span>
+        </button>
+        <button type="button" className="ie-btn" onClick={openFavoritesMenu} title="Favorites">
+          {IeIco.fav}
+          <span>Favorites</span>
+        </button>
+        <button type="button" className="ie-btn" onClick={openHistoryMenu} title="History">
+          {IeIco.history}
+          <span>History</span>
+        </button>
+
+        <span className="ie-sep" />
+
+        <button type="button" className="ie-btn ie-btn-icon" onClick={() => openFromDevice('all')} title="Open Local File / PDF (Ctrl+O)">
+          {IeIco.file}
+        </button>
+        <button type="button" className="ie-btn ie-btn-icon" onClick={printPage} title="Print">
+          {IeIco.print}
+        </button>
+
         {canExternal && (
           <>
-            <button
-              className={'btn tool ' + (usingProxy ? 'pressed' : '')}
-              onClick={toggleProxy}
-              title={usingProxy ? 'Currently using Compatibility Proxy (click to switch to Direct)' : 'Switch to Compatibility Proxy if site refuses framing'}
-            >
-              {usingProxy ? '🔓 Proxy: ON' : '🔓 Unblock'}
-            </button>
-            <a className="btn tool" href={url} target="_blank" rel="noopener noreferrer" title="Open in external browser tab" style={{ textDecoration: 'none', color: 'inherit' }}>↗ External</a>
+            <span className="ie-sep" />
+            {!authExternalOnly && (
+              <button
+                type="button"
+                className={'ie-btn' + (usingProxy ? ' pressed' : '')}
+                onClick={toggleProxy}
+                title={usingProxy ? 'Compatibility Proxy ON (click for Direct)' : 'Switch to Compatibility Proxy if page refuses framing'}
+              >
+                <span>{usingProxy ? '🔓 Proxy' : '🔓 Unblock'}</span>
+              </button>
+            )}
+            <a className="ie-btn" href={url} target="_blank" rel="noopener noreferrer" title="Open in external browser tab">
+              <span>↗ External</span>
+            </a>
           </>
         )}
       </div>
-      <form className="addr-row" onSubmit={(e) => { e.preventDefault(); nav(addr); }}>
-        <label>Address</label>
-        <input className="field" style={{ flex: 1, minWidth: 0 }} value={addr} onChange={(e) => setAddr(e.target.value)} onFocus={(e) => e.target.select()} placeholder="Type a URL, search term, or drop a local file / PDF" spellCheck={false} />
-        <button className="btn tool" type="submit">Go</button>
+
+      <form className="ie-band ie-addr-band" onSubmit={(e) => { e.preventDefault(); nav(addr); }}>
+        <span className="ie-grip" aria-hidden="true" />
+        <label className="ie-addr-lbl">Address</label>
+        <div ref={addrBoxRef} className="field ie-addr-box">
+          <IePageIcon size={14} />
+          <input
+            ref={addrInputRef}
+            className="ie-addr-input"
+            value={addr}
+            onChange={(e) => setAddr(e.target.value)}
+            onFocus={(e) => e.target.select()}
+            placeholder="Type a URL, search term, or drop a local file / PDF"
+            spellCheck={false}
+          />
+          <button
+            type="button"
+            className="btn ie-combo-arrow"
+            onClick={openAddrDropdown}
+            title="Show Address History & Links"
+            aria-label="Address dropdown"
+          >
+            ▾
+          </button>
+        </div>
+        <button className="ie-btn ie-go-btn" type="submit" title="Go">
+          {IeIco.go}
+          <span>Go</span>
+        </button>
+        <span className="ie-sep" />
+        <button type="button" className="ie-btn ie-links-btn" onClick={openLinksMenu} title="Quick Links">
+          <span>Links</span>
+          <span className="ie-chev">»</span>
+        </button>
       </form>
-      <div className="br-bm">{[...DEFAULT_LINKS.slice(0, 4), ...bm].map((b) => <button key={b.url} className="btn tool" onClick={() => nav(b.url)}><Icon name="browser" size={12} />{b.title}</button>)}</div>
-      {hint && canExternal && !usingProxy && (
+
+      {hint && canExternal && !authExternalOnly && !usingProxy && (
         <div className="br-hint">
           Site refused connection or looks blank?{' '}
           <a href="#proxy" onClick={(e) => { e.preventDefault(); toggleProxy(); }}>Load via Compatibility Proxy</a>
@@ -849,9 +1303,12 @@ export default function Browser({ win, props, active }) {
       )}
       <div className="field br-view">{page}</div>
       <StatusBar>
-        <span>{activeLocal ? `Local File: ${activeLocal.name} (${fmtSize(activeLocal.size)})` : loading ? `Opening ${url}...` : usingProxy ? `Loaded via Compatibility Proxy — ${url}` : 'Done'}</span>
+        <span className="ie-status-left">
+          <IePageIcon size={12} />
+          <span>{activeLocal ? `Local File: ${activeLocal.name} (${fmtSize(activeLocal.size)})` : loading ? `Opening ${url}...` : usingProxy ? `Loaded via Compatibility Proxy — ${url}` : 'Done'}</span>
+        </span>
         <span style={{ cursor: 'pointer' }} title="Click to cycle Security Level" onClick={() => setSecLevel((s) => (s === 'compatible' ? 'standard' : s === 'standard' ? 'strict' : 'compatible'))}>
-          {activeLocal ? activeLocal.kind.toUpperCase() : `Security: ${SECURITY_MODES.find((m) => m.id === secLevel)?.short}`}
+          {activeLocal ? activeLocal.kind.toUpperCase() : `Internet · ${SECURITY_MODES.find((m) => m.id === secLevel)?.short}`}
         </span>
       </StatusBar>
     </div>

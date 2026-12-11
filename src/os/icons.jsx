@@ -115,6 +115,15 @@ const ICONS = {
     <rect x="3" y="9" width="14" height="14" fill="#0040c0" />
     <path d="M4.5 11.5h2.2l1.5 6.8 1.4-5.2h1.7l1.4 5.2 1.5-6.8h2.2L14 21.5h-2L10.4 16l-1.6 5.5h-2z" fill={W} />
   </>,
+  ncel: <>
+    <path d="M7 2h14l6 6v21H7z" fill={W} stroke={S} />
+    <path d="M21 2v6h6" fill={L} stroke={S} />
+    <rect x="10" y="9" width="14" height="3" fill="#c8f0c8" />
+    <path d="M10 12h14M10 16h14M10 20h14M10 24h14M15 9v17M20 9v17" stroke="#98c898" strokeWidth="1" />
+    <rect x="2" y="8" width="16" height="16" fill="#006000" stroke={S} />
+    <rect x="3" y="9" width="14" height="14" fill="#009000" />
+    <path d="M5.2 11.5h2.4L10 14.9l2.4-3.4h2.4l-3.4 4.5 3.6 5h-2.5L10 17.3 7.5 21H5l3.6-5z" fill={W} />
+  </>,
   acrobat: <>
     <path d="M5 2h15l7 7v21H5z" fill={W} stroke={S} />
     <path d="M20 2v7h7" fill={L} stroke={S} />

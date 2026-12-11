@@ -691,8 +691,61 @@ export default function WordPad({ win, props, active }) {
   const spellModsRef = useRef(null);
   const spellTimersRef = useRef({ local: 0, api: 0, abort: null });
   const st = useRef({});
-  st.current = { fileId, localFile, format, dirty };
+  st.current = { fileId, localFile, format, dirty, skinMode };
+  const lastHtmlRef = useRef('<p><br></p>');
+  const draftReadyRef = useRef(false);
+  const persistTimerRef = useRef(0);
   const lastFind = useRef('');
+
+  const getLastDocKey = useCallback((mode = st.current.skinMode) => (
+    mode === 'word95' ? 'win95.word95.lastDoc.v1' : 'win95.wordpad.lastDoc.v1'
+  ), []);
+
+  const flushLastDoc = useCallback((overrideHtml = null) => {
+    if (!draftReadyRef.current) return;
+    if (persistTimerRef.current) {
+      clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = 0;
+    }
+    const cur = st.current;
+    const key = getLastDocKey(cur.skinMode);
+    const html = typeof overrideHtml === 'string'
+      ? overrideHtml
+      : (ed.current ? ed.current.innerHTML : lastHtmlRef.current) || '<p><br></p>';
+    lastHtmlRef.current = html;
+    const plainEmpty = !html.replace(/<[^>]+>/g, '').replace(/\u00a0/g, '').trim() && !/<img|<table/i.test(html);
+    if (plainEmpty && !cur.fileId && !cur.localFile) {
+      try { localStorage.removeItem(key); } catch { /* ignore */ }
+      return;
+    }
+    const payload = {
+      html: html.length <= 2200000 ? html : null,
+      format: cur.format || 'rtf',
+      fileId: cur.fileId || null,
+      localName: cur.localFile?.name || null,
+      dirty: Boolean(cur.dirty),
+      updatedAt: Date.now(),
+    };
+    if (!payload.html && !payload.fileId) return;
+    try {
+      localStorage.setItem(key, JSON.stringify(payload));
+    } catch {
+      if (payload.fileId) {
+        try {
+          localStorage.setItem(key, JSON.stringify({ ...payload, html: null }));
+        } catch { /* ignore quota errors */ }
+      }
+    }
+  }, [getLastDocKey]);
+
+  const schedulePersistLastDoc = useCallback(() => {
+    if (!draftReadyRef.current) return;
+    if (persistTimerRef.current) clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = setTimeout(() => {
+      persistTimerRef.current = 0;
+      flushLastDoc();
+    }, 400);
+  }, [flushLastDoc]);
 
   const focusDocCleanly = useCallback(() => {
     const el = ed.current;
@@ -990,9 +1043,11 @@ export default function WordPad({ win, props, active }) {
   };
 
   const updateWordCount = () => {
+    if (ed.current) lastHtmlRef.current = ed.current.innerHTML || '<p><br></p>';
     const txt = ed.current?.innerText?.trim() || '';
     setWordCount(txt ? txt.split(/\s+/).length : 0);
     notifyWordAssistantChange(win.id);
+    schedulePersistLastDoc();
   };
 
   const getTargetBlocks = () => {
@@ -1476,18 +1531,91 @@ export default function WordPad({ win, props, active }) {
   };
 
   useEffect(() => {
-    if (ed.current && !props.fileId && !props.transferId) {
-      ed.current.innerHTML = '<p><br></p>';
-    }
+    const mode = props.skinMode === 'word95' ? 'word95' : 'wordpad';
+    const key = mode === 'word95' ? 'win95.word95.lastDoc.v1' : 'win95.wordpad.lastDoc.v1';
+
     if (props.transferId) {
+      if (ed.current) ed.current.innerHTML = '<p><br></p>';
+      draftReadyRef.current = true;
       SmartTransfer.getTransfer(props.transferId).then((t) => {
         if (t) receiveTransferRef.current?.(t, props.transferAction || 'open');
       });
-    } else if (props.fileId) {
-      const n = fs.get(props.fileId);
-      if (n) loadFromBlob(fs.toBlob(n), n.name).catch((e) => os.msg({ icon: 'error', title: 'WinBox Pad', text: e.message }));
+      return;
     }
+
+    if (props.fileId) {
+      if (ed.current) ed.current.innerHTML = '<p><br></p>';
+      draftReadyRef.current = true;
+      const n = fs.get(props.fileId);
+      if (n) {
+        loadFromBlob(fs.toBlob(n), n.name)
+          .then(() => {
+            st.current.fileId = props.fileId;
+            st.current.localFile = null;
+            flushLastDoc();
+          })
+          .catch((e) => os.msg({ icon: 'error', title: 'WinBox Pad', text: e.message }));
+      }
+      return;
+    }
+
+    let restored = false;
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        const hasNode = Boolean(saved?.fileId && fs.get(saved.fileId));
+        if (saved && (typeof saved.html === 'string' || hasNode || saved.localName)) {
+          if (typeof saved.html === 'string' && ed.current) {
+            ed.current.innerHTML = saved.html || '<p><br></p>';
+            lastHtmlRef.current = ed.current.innerHTML;
+            const nextFileId = hasNode ? saved.fileId : null;
+            const nextLocal = !hasNode && saved.localName ? { name: saved.localName, handle: null } : null;
+            const nextFmt = saved.format || 'rtf';
+            const nextDirty = Boolean(saved.dirty);
+            setFileId(nextFileId);
+            setLocalFile(nextLocal);
+            setFormat(nextFmt);
+            setDirty(nextDirty);
+            st.current = { fileId: nextFileId, localFile: nextLocal, format: nextFmt, dirty: nextDirty, skinMode: mode };
+            const txt = ed.current.innerText?.trim() || '';
+            setWordCount(txt ? txt.split(/\s+/).length : 0);
+            syncFromCaret();
+            scheduleLiveSpellCheck(250, 1100);
+            restored = true;
+          } else if (hasNode) {
+            const n = fs.get(saved.fileId);
+            if (n) {
+              setFileId(n.id);
+              setLocalFile(null);
+              loadFromBlob(fs.toBlob(n), n.name).catch(() => {});
+              restored = true;
+            }
+          }
+        }
+      }
+    } catch { /* ignore corrupted storage */ }
+
+    if (!restored && ed.current) {
+      ed.current.innerHTML = '<p><br></p>';
+      lastHtmlRef.current = '<p><br></p>';
+    }
+    draftReadyRef.current = true;
   }, [win.nonce]); // eslint-disable-line
+
+  useEffect(() => {
+    if (!draftReadyRef.current) return;
+    schedulePersistLastDoc();
+  }, [fileId, localFile, format, dirty, skinMode, schedulePersistLastDoc]);
+
+  useEffect(() => {
+    const onUnload = () => flushLastDoc();
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      flushLastDoc();
+    };
+  }, [flushLastDoc]);
 
   useEffect(() => {
     if (active) SmartTransfer.touchApp('wordpad', win.id);
@@ -1879,7 +2007,11 @@ export default function WordPad({ win, props, active }) {
     setImgBox(null);
     setTblBox(null);
     setRulerLeft(0); setRulerRight(0); setBlockStyle('p');
-    setFileId(null); setLocalFile(null); setFormat('rtf'); setDirty(false); updateWordCount();
+    setFileId(null); setLocalFile(null); setFormat('rtf'); setDirty(false);
+    st.current = { ...st.current, fileId: null, localFile: null, format: 'rtf', dirty: false };
+    lastHtmlRef.current = '<p><br></p>';
+    try { localStorage.removeItem(getLastDocKey()); } catch { /* ignore */ }
+    updateWordCount();
     paintSpellHighlights([]);
   };
 

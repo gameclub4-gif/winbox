@@ -57,16 +57,38 @@ async function assertSafePublicUrl(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
-async function fetchWithSafeRedirects(startUrl: string, maxRedirects = 4): Promise<{ response: Response; finalUrl: string }> {
+async function fetchWithSafeRedirects(
+  startUrl: string,
+  maxRedirects = 4,
+  clientSignal?: AbortSignal,
+  headerTimeoutMs = 15000
+): Promise<{ response: Response; finalUrl: string }> {
   let current = startUrl;
   for (let i = 0; i <= maxRedirects; i++) {
     const parsed = await assertSafePublicUrl(current);
-    const res = await fetch(parsed.toString(), {
-      redirect: 'manual',
-      headers: {
-        'User-Agent': 'Win95-Retro-Loader/1.0',
-      },
-    });
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(new Error('Upstream request timed out')), headerTimeoutMs);
+    const onClientAbort = () => ctrl.abort(new Error('Client aborted request'));
+    if (clientSignal) {
+      if (clientSignal.aborted) {
+        clearTimeout(timer);
+        throw new Error('Client aborted request');
+      }
+      clientSignal.addEventListener('abort', onClientAbort, { once: true });
+    }
+    let res: Response;
+    try {
+      res = await fetch(parsed.toString(), {
+        redirect: 'manual',
+        signal: ctrl.signal,
+        headers: {
+          'User-Agent': 'Win95-Retro-Loader/1.0',
+        },
+      });
+    } finally {
+      clearTimeout(timer);
+      if (clientSignal) clientSignal.removeEventListener('abort', onClientAbort);
+    }
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get('location');
       if (!loc) throw new Error('Redirect without location');
@@ -89,8 +111,10 @@ async function startServer() {
       return;
     }
 
+    const clientCtrl = new AbortController();
+    req.on('close', () => clientCtrl.abort());
     try {
-      const { response, finalUrl } = await fetchWithSafeRedirects(rawUrl);
+      const { response, finalUrl } = await fetchWithSafeRedirects(rawUrl, 4, clientCtrl.signal);
       if (!response.ok) {
         res.status(response.status).json({ error: `Remote server returned HTTP ${response.status}` });
         return;
@@ -161,8 +185,10 @@ async function startServer() {
       return;
     }
 
+    const clientCtrl = new AbortController();
+    req.on('close', () => clientCtrl.abort());
     try {
-      const { response, finalUrl } = await fetchWithSafeRedirects(rawUrl, 5);
+      const { response, finalUrl } = await fetchWithSafeRedirects(rawUrl, 5, clientCtrl.signal);
       const rawType = response.headers.get('content-type') || 'application/octet-stream';
       const ctype = rawType.toLowerCase();
       const isPdf = ctype.includes('application/pdf') || /\.pdf([?#].*)?$/i.test(finalUrl);
@@ -555,8 +581,10 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    app.use('/assets', express.static(path.join(distDir, 'assets'), { maxAge: '7d', immutable: true }));
+    app.use(express.static(distDir, { maxAge: 0 }));
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

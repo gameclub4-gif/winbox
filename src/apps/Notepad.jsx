@@ -291,8 +291,43 @@ export default function Notepad({ win, props, active }) {
   const posRafRef = useRef(0);
   const prevHtmlActiveRef = useRef(false);
   const st = useRef({});
-  st.current = { text, fileId, localFile, dirty };
+  st.current = { text, fileId, localFile, dirty, hlMode, wrap };
+  const draftReadyRef = useRef(false);
+  const persistTimerRef = useRef(0);
   const lastFind = useRef('');
+
+  const flushLastDoc = useCallback(() => {
+    if (!draftReadyRef.current) return;
+    if (persistTimerRef.current) {
+      clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = 0;
+    }
+    const s = st.current;
+    const key = 'win95.notepad.lastDoc.v1';
+    if (!s.text && !s.fileId && !s.localFile) {
+      try { localStorage.removeItem(key); } catch { /* ignore */ }
+      return;
+    }
+    const payload = {
+      text: s.text.length <= 1800000 ? s.text : null,
+      fileId: s.fileId || null,
+      localName: s.localFile?.name || null,
+      hlMode: s.hlMode || 'auto',
+      wrap: typeof s.wrap === 'boolean' ? s.wrap : true,
+      dirty: Boolean(s.dirty),
+      updatedAt: Date.now(),
+    };
+    if (payload.text === null && !payload.fileId) return;
+    try {
+      localStorage.setItem(key, JSON.stringify(payload));
+    } catch {
+      if (payload.fileId) {
+        try {
+          localStorage.setItem(key, JSON.stringify({ ...payload, text: null }));
+        } catch { /* ignore quota errors */ }
+      }
+    }
+  }, []);
 
   const activeName = fileId ? fs.get(fileId)?.name || 'Untitled' : localFile ? localFile.name : 'Untitled';
   const htmlActive = text.length <= MAX_HL_CHARS && (hlMode === 'on' || (hlMode === 'auto' && looksLikeHtml(activeName, text)));
@@ -553,10 +588,14 @@ export default function Notepad({ win, props, active }) {
 
   useEffect(() => {
     if (props.transferId) {
+      draftReadyRef.current = true;
       SmartTransfer.getTransfer(props.transferId).then((t) => {
         if (t) receiveTransferRef.current?.(t, props.transferAction || 'open');
       });
-    } else if (props.fileId) {
+      return;
+    }
+    if (props.fileId) {
+      draftReadyRef.current = true;
       const n = fs.get(props.fileId);
       if (n) {
         fs.readText(n).then((t) => {
@@ -564,8 +603,67 @@ export default function Notepad({ win, props, active }) {
           setText(normalizeNL(t));
         });
       }
+      return;
     }
+
+    try {
+      const raw = localStorage.getItem('win95.notepad.lastDoc.v1');
+      if (raw) {
+        const saved = JSON.parse(raw);
+        const hasNode = Boolean(saved?.fileId && fs.get(saved.fileId));
+        if (saved && (typeof saved.text === 'string' || hasNode || saved.localName)) {
+          if (saved.hlMode === 'auto' || saved.hlMode === 'on' || saved.hlMode === 'off') setHlMode(saved.hlMode);
+          if (typeof saved.wrap === 'boolean') setWrap(saved.wrap);
+          if (typeof saved.text === 'string') {
+            resetHistory();
+            setText(saved.text);
+            const nextFileId = hasNode ? saved.fileId : null;
+            const nextLocal = !hasNode && saved.localName ? { name: saved.localName, handle: null } : null;
+            const nextDirty = Boolean(saved.dirty);
+            setFileId(nextFileId);
+            setLocalFile(nextLocal);
+            setDirty(nextDirty);
+            st.current = { ...st.current, text: saved.text, fileId: nextFileId, localFile: nextLocal, dirty: nextDirty };
+          } else if (hasNode) {
+            const n = fs.get(saved.fileId);
+            if (n) {
+              setFileId(n.id);
+              setLocalFile(null);
+              fs.readText(n).then((t) => {
+                resetHistory();
+                setText(normalizeNL(t));
+              });
+            }
+          }
+        }
+      }
+    } catch { /* ignore corrupted storage */ }
+    draftReadyRef.current = true;
   }, [win.nonce]); // eslint-disable-line
+
+  useEffect(() => {
+    if (!draftReadyRef.current) return;
+    if (persistTimerRef.current) clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = setTimeout(() => {
+      persistTimerRef.current = 0;
+      flushLastDoc();
+    }, 350);
+    return () => {
+      if (persistTimerRef.current) {
+        clearTimeout(persistTimerRef.current);
+        persistTimerRef.current = 0;
+      }
+    };
+  }, [text, fileId, localFile, dirty, hlMode, wrap, flushLastDoc]);
+
+  useEffect(() => {
+    const onUnload = () => flushLastDoc();
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      flushLastDoc();
+    };
+  }, [flushLastDoc]);
 
   useEffect(() => {
     if (active) SmartTransfer.touchApp('notepad', win.id);
@@ -656,6 +754,8 @@ export default function Notepad({ win, props, active }) {
     if (await confirmDiscard()) {
       resetHistory();
       setText(''); setFileId(null); setLocalFile(null); setDirty(false); setPos({ ln: 1, col: 1 });
+      st.current = { ...st.current, text: '', fileId: null, localFile: null, dirty: false };
+      try { localStorage.removeItem('win95.notepad.lastDoc.v1'); } catch { /* ignore */ }
     }
   };
 

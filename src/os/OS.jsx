@@ -21,14 +21,17 @@ export function OSProvider({ children }) {
   const [phase, setPhase] = useState('boot');
   const [vp, setVp] = useState({ w: window.innerWidth, h: window.innerHeight });
   const [startOpen, setStartOpen] = useState(false);
-  const R = useRef({ z: 100, seq: 1, opened: 0, guards: {}, wins: [], dialogs: [], boot: 'normal' }).current;
+  const R = useRef({ z: 100, seq: 1, opened: 0, guards: {}, closing: new Set(), wins: [], dialogs: [], boot: 'normal', sdTimer: null }).current;
   R.wins = wins; R.dialogs = dialogs;
 
   useEffect(() => {
     const f = () => setVp({ w: window.innerWidth, h: window.innerHeight });
     window.addEventListener('resize', f);
-    return () => window.removeEventListener('resize', f);
-  }, []);
+    return () => {
+      window.removeEventListener('resize', f);
+      if (R.sdTimer) clearTimeout(R.sdTimer);
+    };
+  }, [R]);
 
   const api = useMemo(() => {
     const a = {};
@@ -63,10 +66,16 @@ export function OSProvider({ children }) {
       upd(id, { min: false, z: ++R.z });
     };
     a.close = async (id) => {
-      const g = R.guards[id];
-      if (g) { const ok = await g(); if (!ok) return; }
-      delete R.guards[id];
-      setWins((ws) => ws.filter((w) => w.id !== id));
+      if (R.closing.has(id)) return;
+      R.closing.add(id);
+      try {
+        const g = R.guards[id];
+        if (g) { const ok = await g(); if (!ok) return; }
+        delete R.guards[id];
+        setWins((ws) => ws.filter((w) => w.id !== id));
+      } finally {
+        R.closing.delete(id);
+      }
     };
     a.minimize = (id) => { play('minimize'); upd(id, { min: true }); };
     a.toggleMax = (id) => upd(id, (w) => ({ max: !w.max, z: ++R.z }));
@@ -148,8 +157,10 @@ export function OSProvider({ children }) {
       R.boot = kind;
       setStartOpen(false); setMenu(null);
       setPhase('shutting');
-      setTimeout(() => {
-        setWins([]); setDialogs([]); R.guards = {};
+      if (R.sdTimer) clearTimeout(R.sdTimer);
+      R.sdTimer = setTimeout(() => {
+        R.sdTimer = null;
+        setWins([]); setDialogs([]); R.guards = {}; R.closing.clear();
         setPhase(kind === 'shutdown' ? 'off' : 'boot');
       }, 2400);
     };

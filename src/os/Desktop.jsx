@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import { useOS, useOSState, TASKBAR_H } from './OS.jsx';
 import Win from './Window.jsx';
 import Icon, { iconForFile } from './icons.jsx';
@@ -6,16 +6,28 @@ import { MenuList, ContextMenu, MsgBox, PromptBox, FileDialog, Dialog } from './
 import { useSettings, setSettings, themeVars, BLISS, PATTERNS } from './settings.js';
 import * as fs from './fs.js';
 import { newItem, deleteNodes, renameNode, showProps, importFiles } from './actions.js';
-import VirtualKeyboard from '../apps/VirtualKeyboard.jsx';
 import OfficeAssistant from '../apps/OfficeAssistant.jsx';
 
+const VirtualKeyboard = lazy(() => import('../apps/VirtualKeyboard.jsx'));
 const SmartTransferToastHost = lazy(() => import('./smartTransferUI.jsx').then((m) => ({ default: m.SmartTransferToastHost })));
 
 const CELL_W = 80, CELL_H = 78;
+const WINBOX_NCEL_URL = 'https://wincell.netlify.app/';
+
+function openExternalNewWindow(url) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
 
 function BootScreen({ ready, onDone }) {
   const [p, setP] = useState(0);
-  useEffect(() => { const t = setInterval(() => setP((x) => Math.min(100, x + 6)), 90); return () => clearInterval(t); }, []);
+  useEffect(() => { const t = setInterval(() => setP((x) => Math.min(100, x + 12)), 65); return () => clearInterval(t); }, []);
   useEffect(() => { if (p >= 100 && ready) onDone(); }, [p, ready, onDone]);
   return (
     <div className="boot" onClick={() => ready && p > 30 && onDone()}>
@@ -101,17 +113,23 @@ export default function Desktop() {
   const os = useOS();
   const st = useOSState();
   const settings = useSettings();
-  fs.useFS();
+  const fsVer = fs.useFS();
   const [ready, setReady] = useState(false);
   const [sel, setSel] = useState([]);
   const [drag, setDrag] = useState(null);
   const [kbOpen, setKbOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(true);
+  const closeAssistant = useCallback(() => setAssistantOpen(false), []);
   const startRef = useRef();
   const wallStyle = useWallpaper(settings);
   const coarse = useMemo(() => window.matchMedia?.('(pointer: coarse)').matches, []);
 
   useEffect(() => { fs.init().then(() => setReady(true)); }, []);
+  useEffect(() => {
+    const onLucky = () => setAssistantOpen(true);
+    window.addEventListener('win95-assistant-lucky', onLucky);
+    return () => window.removeEventListener('win95-assistant-lucky', onLucky);
+  }, []);
   useEffect(() => {
     if (!st.startOpen) return;
     const h = (e) => { if (!e.target.closest('.start-menu') && !e.target.closest('.start-btn')) os.setStart(false); };
@@ -119,7 +137,8 @@ export default function Desktop() {
     return () => document.removeEventListener('pointerdown', h, true);
   }, [st.startOpen, os]);
 
-  const trashCount = fs.trashList().length;
+  const trashCount = useMemo(() => fs.trashList().length, [fsVer]);
+  const desktopNodes = useMemo(() => fs.children('desktop'), [fsVer]);
   const items = useMemo(() => {
     const b = [
       { id: 'mycomputer', label: 'My Computer', icon: 'computer', open: () => os.open('explorer', { folderId: null }), sys: true },
@@ -131,6 +150,7 @@ export default function Desktop() {
       { id: 'notepad', label: 'WinBox Notes', icon: 'notepad', open: () => os.open('notepad'), sys: true },
       { id: 'wordpad', label: 'WinBox Pad', icon: 'wordpad', open: () => os.open('wordpad'), sys: true },
       { id: 'word95', label: 'WinBox Word', icon: 'word95', open: () => os.open('word95'), sys: true },
+      { id: 'ncel', label: 'WinBox Ncel', icon: 'ncel', url: WINBOX_NCEL_URL, open: () => openExternalNewWindow(WINBOX_NCEL_URL), sys: true },
       { id: 'acrobat', label: 'WinBox Reader', icon: 'acrobat', open: () => os.open('acrobat'), sys: true },
       { id: 'winzip', label: 'WinBox ZIP', icon: 'winzip', open: () => os.open('winzip'), sys: true },
       { id: 'calc', label: 'Calculator', icon: 'calc', open: () => os.open('calc'), sys: true },
@@ -143,12 +163,12 @@ export default function Desktop() {
       { id: 'minesweeper', label: 'Retro Mines', icon: 'minesweeper', open: () => os.open('minesweeper'), sys: true },
       { id: 'keyboard', label: 'Virtual Keyboard', icon: 'keyboard', open: () => setKbOpen(true), sys: true },
     ];
-    const f = fs.children('desktop').map((n) => ({ id: 'n:' + n.id, label: n.name, icon: iconForFile(n), node: n, open: () => os.openNode(n) }));
+    const f = desktopNodes.map((n) => ({ id: 'n:' + n.id, label: n.name, icon: iconForFile(n), node: n, open: () => os.openNode(n) }));
     let all = [...b, ...f];
     if (settings.arrange === 'name') all = [...all].sort((x, y) => x.label.localeCompare(y.label));
     else if (settings.arrange === 'type') all = [...all].sort((x, y) => (x.sys === y.sys ? x.label.localeCompare(y.label) : x.sys ? -1 : 1));
     return all;
-  }, [trashCount, settings.arrange, os, st.phase, fs.children('desktop').length]); // eslint-disable-line
+  }, [trashCount, settings.arrange, os, desktopNodes]);
 
   const rows = Math.max(1, Math.floor((st.vp.h - TASKBAR_H - 8) / CELL_H));
   const posOf = (it, i) => settings.iconPos[it.id] || { x: 4 + Math.floor(i / rows) * CELL_W, y: 4 + (i % rows) * CELL_H };
@@ -180,13 +200,14 @@ export default function Desktop() {
     e.preventDefault(); e.stopPropagation();
     setSel([it.id]);
     const n = it.node;
-    const m = [{ label: '&Open', bold: true, onClick: it.open }];
+    const m = [{ label: it.url ? '&Open in New Window' : '&Open', bold: true, onClick: it.open }];
+    if (it.url) m.push({ label: 'Open in WinBox &Explorer', onClick: () => os.open('browser', { url: it.url }) });
     if (it.id === 'recycle') m.push({ label: '&Empty Recycle Bin', disabled: !trashCount, onClick: async () => { if ((await os.msg({ icon: 'question', title: 'Confirm', text: 'Are you sure you want to delete all items in the Recycle Bin?', buttons: ['Yes', 'No'] })) === 'Yes') fs.emptyTrash(); } });
     if (n) {
       m.push({ sep: true }, { label: 'Cu&t', onClick: () => fs.copyToClip([n.id], true) }, { label: '&Copy', onClick: () => fs.copyToClip([n.id], false) }, { sep: true },
         { label: '&Delete', onClick: () => deleteNodes(os, [n.id]) }, { label: 'Rena&me', onClick: () => renameNode(os, n) });
     }
-    m.push({ sep: true }, { label: 'P&roperties', onClick: () => (n ? showProps(os, n) : it.id === 'mycomputer' ? os.open('control', { applet: 'system' }) : os.msg({ icon: 'info', title: it.label + ' Properties', text: `${it.label}\nThis is a built-in WinBox 95 shortcut.` })) });
+    m.push({ sep: true }, { label: 'P&roperties', onClick: () => (n ? showProps(os, n) : it.id === 'mycomputer' ? os.open('control', { applet: 'system' }) : os.msg({ icon: 'info', title: it.label + ' Properties', text: it.url ? `${it.label}\nTarget: ${it.url}\nOpens in a new browser window.` : `${it.label}\nThis is a built-in WinBox 95 shortcut.` })) });
     os.showMenu(e.clientX, e.clientY, m);
   };
   const deskMenu = (e) => {
@@ -221,27 +242,30 @@ export default function Desktop() {
     ]);
   };
 
-  const docs = fs.children('docs').slice(0, 14);
-  const go = (fn) => () => { os.setStart(false); fn(); };
-  const app = (id, label, icon) => ({ label, icon, onClick: go(() => os.open(id)) });
-  const startItems = [
-    { label: '&Programs', icon: 'programs', sub: [
-      { label: 'Accessories', icon: 'folder', sub: [app('acrobat', 'WinBox Reader', 'acrobat'), app('winzip', 'WinBox ZIP', 'winzip'), app('notepad', 'WinBox Notes', 'notepad'), app('wordpad', 'WinBox Pad', 'wordpad'), app('word95', 'WinBox Word', 'word95'), app('paint', 'WinBox Paint', 'paint'), app('calc', 'Calculator', 'calc'), app('media', 'WinBox Player', 'media'), app('sndrec', 'Sound Recorder', 'sound'), app('magnify', 'Magnifier', 'magnifier'), app('inspector', 'Disk & ZIP Inspector', 'zip'), app('dos', 'Retro Prompt', 'dos')] },
-      { label: 'System Tools', icon: 'folder', sub: [app('winzip', 'WinBox ZIP', 'winzip'), app('drives', 'Virtual Drive Manager', 'drive'), app('sysmon', 'Resource Monitor', 'system'), app('inspector', 'Disk & ZIP Inspector', 'zip'), app('recycle', 'Cache & Recycle Bin', 'recycle')] },
-      { label: 'Games', icon: 'folder', sub: [app('solitaire', 'Retro Solitaire', 'solitaire'), app('minesweeper', 'Retro Mines', 'minesweeper'), app('freecell', 'FreeCell', 'freecell'), app('hearts', 'Hearts', 'hearts'), app('tetris', 'Tetris', 'tetris'), app('snake', 'Snake', 'snake'), { sep: true }, app('dosgames', 'DOSBox & Retro Computers', 'dosgames')] },
+  const docs = useMemo(() => (st.startOpen ? fs.children('docs').slice(0, 14) : []), [st.startOpen, fsVer]);
+  const startItems = useMemo(() => {
+    if (!st.startOpen) return [];
+    const go = (fn) => () => { os.setStart(false); fn(); };
+    const app = (id, label, icon) => ({ label, icon, onClick: go(() => os.open(id)) });
+    return [
+      { label: '&Programs', icon: 'programs', sub: [
+        { label: 'Accessories', icon: 'folder', sub: [app('acrobat', 'WinBox Reader', 'acrobat'), app('winzip', 'WinBox ZIP', 'winzip'), app('notepad', 'WinBox Notes', 'notepad'), app('wordpad', 'WinBox Pad', 'wordpad'), app('word95', 'WinBox Word', 'word95'), { label: 'WinBox Ncel', icon: 'ncel', onClick: go(() => openExternalNewWindow(WINBOX_NCEL_URL)) }, app('paint', 'WinBox Paint', 'paint'), app('calc', 'Calculator', 'calc'), app('media', 'WinBox Player', 'media'), app('sndrec', 'Sound Recorder', 'sound'), app('magnify', 'Magnifier', 'magnifier'), app('inspector', 'Disk & ZIP Inspector', 'zip'), app('dos', 'Retro Prompt', 'dos')] },
+        { label: 'System Tools', icon: 'folder', sub: [app('winzip', 'WinBox ZIP', 'winzip'), app('drives', 'Virtual Drive Manager', 'drive'), app('sysmon', 'Resource Monitor', 'system'), app('inspector', 'Disk & ZIP Inspector', 'zip'), app('recycle', 'Cache & Recycle Bin', 'recycle')] },
+        { label: 'Games', icon: 'folder', sub: [app('solitaire', 'Retro Solitaire', 'solitaire'), app('minesweeper', 'Retro Mines', 'minesweeper'), app('freecell', 'FreeCell', 'freecell'), app('hearts', 'Hearts', 'hearts'), app('tetris', 'Tetris', 'tetris'), app('snake', 'Snake', 'snake'), { sep: true }, app('dosgames', 'DOSBox & Retro Computers', 'dosgames')] },
+        { sep: true },
+        app('winzip', 'WinBox ZIP', 'winzip'), app('acrobat', 'WinBox Reader', 'acrobat'), app('dosgames', 'DOSBox & Retro Computers', 'dosgames'), app('drives', 'Virtual Drive Manager', 'drive'), app('inspector', 'Disk & ZIP Inspector', 'zip'), app('browser', 'WinBox Explorer', 'browser'), app('dos', 'Retro Prompt', 'dos'), app('explorer', 'Windows Explorer', 'explorer'),
+      ] },
+      { label: '&Documents', icon: 'documents', sub: [{ label: 'My Documents', icon: 'folder', onClick: go(() => os.open('explorer', { folderId: 'docs' })) }, { sep: true }, ...(docs.length ? docs.map((n) => ({ label: n.name, icon: iconForFile(n), onClick: go(() => os.openNode(n)) })) : [{ label: '(Empty)', disabled: true }])] },
+      { label: '&Settings', icon: 'settings', sub: [app('control', 'Control Panel', 'control'), { label: 'Display...', icon: 'display', onClick: go(() => os.open('control', { applet: 'display' })) }, { label: 'Sounds...', icon: 'sound', onClick: go(() => os.open('control', { applet: 'sounds' })) }, { label: 'Date/Time...', icon: 'clock', onClick: go(() => os.open('control', { applet: 'datetime' })) }] },
+      { label: '&Find', icon: 'find', sub: [{ label: '&Files or Folders...', icon: 'find', onClick: go(() => os.open('explorer', { find: true })) }] },
+      { label: '&Help', icon: 'help', onClick: go(() => os.open('help')) },
+      { label: '&Terms & Privacy Policy...', icon: 'help', onClick: go(() => os.open('help', { topic: 'terms' })) },
+      { label: 'Office &Assistant', icon: 'assistant', onClick: go(() => setAssistantOpen((v) => !v)) },
+      { label: '&Run...', icon: 'run', onClick: go(() => os.dialog((done) => <RunDialog done={done} os={os} />)) },
       { sep: true },
-      app('winzip', 'WinBox ZIP', 'winzip'), app('acrobat', 'WinBox Reader', 'acrobat'), app('dosgames', 'DOSBox & Retro Computers', 'dosgames'), app('drives', 'Virtual Drive Manager', 'drive'), app('inspector', 'Disk & ZIP Inspector', 'zip'), app('browser', 'WinBox Explorer', 'browser'), app('dos', 'Retro Prompt', 'dos'), app('explorer', 'Windows Explorer', 'explorer'),
-    ] },
-    { label: '&Documents', icon: 'documents', sub: [{ label: 'My Documents', icon: 'folder', onClick: go(() => os.open('explorer', { folderId: 'docs' })) }, { sep: true }, ...(docs.length ? docs.map((n) => ({ label: n.name, icon: iconForFile(n), onClick: go(() => os.openNode(n)) })) : [{ label: '(Empty)', disabled: true }])] },
-    { label: '&Settings', icon: 'settings', sub: [app('control', 'Control Panel', 'control'), { label: 'Display...', icon: 'display', onClick: go(() => os.open('control', { applet: 'display' })) }, { label: 'Sounds...', icon: 'sound', onClick: go(() => os.open('control', { applet: 'sounds' })) }, { label: 'Date/Time...', icon: 'clock', onClick: go(() => os.open('control', { applet: 'datetime' })) }] },
-    { label: '&Find', icon: 'find', sub: [{ label: '&Files or Folders...', icon: 'find', onClick: go(() => os.open('explorer', { find: true })) }] },
-    { label: '&Help', icon: 'help', onClick: go(() => os.open('help')) },
-    { label: '&Terms & Privacy Policy...', icon: 'help', onClick: go(() => os.open('help', { topic: 'terms' })) },
-    { label: 'Office &Assistant', icon: 'assistant', onClick: go(() => setAssistantOpen((v) => !v)) },
-    { label: '&Run...', icon: 'run', onClick: go(() => os.dialog((done) => <RunDialog done={done} os={os} />)) },
-    { sep: true },
-    { label: 'S&hut Down...', icon: 'shutdown', onClick: go(() => os.dialog((done) => <ShutdownDialog done={done} os={os} />)) },
-  ];
+      { label: 'S&hut Down...', icon: 'shutdown', onClick: go(() => os.dialog((done) => <ShutdownDialog done={done} os={os} />)) },
+    ];
+  }, [st.startOpen, docs, os]);
 
   const fsOn = () => !!document.fullscreenElement;
   const toggleFs = () => { try { fsOn() ? document.exitFullscreen() : document.documentElement.requestFullscreen(); } catch (e) { os.msg({ icon: 'warning', text: 'Fullscreen is not available in this context (e.g. an embedding iframe without the allowfullscreen attribute).' }); } };
@@ -324,8 +348,12 @@ export default function Desktop() {
         if (d.kind === 'file') return <FileDialog key={d.id} opts={d.opts} onDone={done} />;
         return <div key={d.id}>{d.opts.render(done)}</div>;
       })}
-      {kbOpen && <VirtualKeyboard vp={st.vp} onClose={() => setKbOpen(false)} />}
-      <OfficeAssistant open={assistantOpen} onClose={() => setAssistantOpen(false)} />
+      {kbOpen && (
+        <Suspense fallback={null}>
+          <VirtualKeyboard vp={st.vp} onClose={() => setKbOpen(false)} />
+        </Suspense>
+      )}
+      <OfficeAssistant open={assistantOpen} onClose={closeAssistant} />
     </div>
   );
 }

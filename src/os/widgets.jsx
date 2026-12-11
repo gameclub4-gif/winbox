@@ -9,6 +9,52 @@ const label = (s) => {
   return <>{s.slice(0, i)}<u>{s[i + 1]}</u>{s.slice(i + 2)}</>;
 };
 
+function SubmenuBox({ items, onClose, subAlign }) {
+  const ref = useRef();
+  const [st, setSt] = useState(() => (
+    subAlign === 'left'
+      ? { left: 'auto', right: '100%', top: -4 }
+      : { left: '100%', right: 'auto', top: -4 }
+  ));
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const item = el?.parentElement;
+    if (!el || !item) return;
+    const ir = item.getBoundingClientRect();
+    const sr = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let goLeft = subAlign === 'left';
+    if (!goLeft && ir.right + sr.width > vw - 4 && ir.left - sr.width >= 4) goLeft = true;
+    if (goLeft && ir.left - sr.width < 4 && ir.right + sr.width <= vw - 4) goLeft = false;
+
+    let topOffset = -4;
+    const maxBottom = vh - 34;
+    if (ir.top + topOffset + sr.height > maxBottom) {
+      topOffset -= (ir.top + topOffset + sr.height - maxBottom);
+    }
+    if (ir.top + topOffset < 4) {
+      topOffset = 4 - ir.top;
+    }
+
+    if (goLeft) {
+      const clampShift = Math.max(0, sr.width - (ir.left - 4));
+      setSt({ left: 'auto', right: '100%', top: topOffset, marginRight: clampShift ? -clampShift : 0 });
+    } else {
+      const overflowR = Math.max(0, ir.right + sr.width - (vw - 4));
+      setSt({ left: '100%', right: 'auto', top: topOffset, marginLeft: overflowR ? -overflowR : 0 });
+    }
+  }, [items, subAlign]);
+
+  return (
+    <div ref={ref} className="submenu" style={st}>
+      <MenuList items={items} onClose={onClose} />
+    </div>
+  );
+}
+
 export function MenuList({ items, onClose, className = '', large }) {
   const [open, setOpen] = useState(-1);
   return (
@@ -32,7 +78,7 @@ export function MenuList({ items, onClose, className = '', large }) {
             <span className="mi-label">{label(it.label)}</span>
             {it.shortcut && <span className="mi-sc">{it.shortcut}</span>}
             {it.sub && <span className="mi-arrow">▶</span>}
-            {it.sub && open === i && <div className="submenu"><MenuList items={it.sub} onClose={onClose} /></div>}
+            {it.sub && open === i && <SubmenuBox items={it.sub} onClose={onClose} subAlign={it.subAlign} />}
           </div>
         ))}
     </div>
